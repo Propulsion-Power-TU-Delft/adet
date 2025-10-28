@@ -11,6 +11,7 @@ import textwrap
 import sympy as sp
 import numpy as np
 
+from adet.fluid.settings import AnalyticalFluidModel, ExternalFluidModel, FluidModel
 from adet.tools.strings import get_index, verify_string_pattern, get_arg_state
 from adet.tools.context import override_operators, suppress_output
 from adet.constants import NodeStatesNames
@@ -427,7 +428,7 @@ class CompositeEquation(EquationBase):
 
     def __init__(
         self,
-        fluid_model: 'FluidModel',
+        fluid_model: FluidModel,
         scaling_factor: list[float] | None = None,
     ):
         """
@@ -438,15 +439,12 @@ class CompositeEquation(EquationBase):
             Determines whether analytical sub-equations or external callbacks are used.
         """
         # Import here to avoid circular dependency
-        from adet.fluid.settings import AnalyticalFluidModel, ExternalFluidModel
 
         self._fluid_model = fluid_model
         self.intermediate_states: list[IntermediateState] = []
 
         # Determine operation mode
-        self._use_analytical_sub_equations = isinstance(
-            fluid_model, AnalyticalFluidModel
-        )
+        self._use_sub_equations = isinstance(fluid_model, AnalyticalFluidModel)
         self._use_external_callbacks = isinstance(fluid_model, ExternalFluidModel)
 
         # Storage for sub-equations (only populated in analytical mode)
@@ -487,7 +485,7 @@ class CompositeEquation(EquationBase):
                             self.add_equation(sub_eq, eq_position)
         ```
         """
-        if not self._use_analytical_sub_equations:
+        if not self._use_sub_equations:
             return
 
         from adet.fluid.settings import AnalyticalFluidModel
@@ -606,7 +604,7 @@ class CompositeEquation(EquationBase):
             Sub-equations that define intermediate thermodynamic states.
             Empty list if using external callbacks.
         """
-        if not self._use_analytical_sub_equations:
+        if not self._use_sub_equations:
             return []
 
         if not self._sub_equations:
