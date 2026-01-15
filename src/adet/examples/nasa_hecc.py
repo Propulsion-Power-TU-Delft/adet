@@ -8,7 +8,8 @@ from adet.components.blade_row import VanelessDiffuser, plot_from_nodes
 from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 
-from adet.equations.definitions import EndWallVelocities, IsentropicTotalEnthalpy
+from adet.equations.definitions import IsentropicTotalEnthalpy
+from adet.equations.fundamental import BladeBlockage
 from adet.equations.geometrical import MinimalCamberLine, MeridionalVariable
 from adet.equations.nondimensional import (
     WorkCoefficient,
@@ -36,12 +37,13 @@ setup_logger(logger)
 # This makes the missing guesses default to 1
 _greg = GuessRegistry()
 _limreg = VariableBoundsRegistry()
+_limreg.set('Vm', (1.0, 300.0))
 
 _greg.set_fallback_value(1.0)
 _greg.set('beta', -0.5)
 
 
-NUM_SPAN = 13
+NUM_SPAN = 7
 
 # +++ Shafts
 shaft = Shaft(
@@ -91,22 +93,22 @@ rotor = BladeRow(
         'geo': {
             # *** Meridional geometry
             'meridional_angle': Quantity(0, 'deg'),
-            'rmid': Quantity(0.07416165, 'm'),
+            'rr_midspan': Quantity(0.07416165, 'm'),
             'height': Quantity(0.0670433, 'm'),
             # *** Blades specs
             'metal_angle': Quantity(-44, 'deg'),
-            'thick_by_pitch': 0.05,
+            'thick_by_pitch': 0.0,
         },
     },
     out_constraints={
         'geo': {
             # *** Meridional geometry
             'meridional_angle': Quantity(90, 'deg'),
-            'rmid': Quantity(0.2159, 'm'),
+            'rr_midspan': Quantity(0.2159, 'm'),
             'height': Quantity(0.01524, 'm'),
             # *** Blades specs
             'metal_angle': Quantity(-30, 'deg'),
-            'thick_by_pitch': 0.025,  # Thickness by pitch ratio
+            'thick_by_pitch': 0.0,  # Thickness by pitch ratio
             'chord_ax': Quantity(0.133879895, 'm'),
             'num_blades': 30,
         },
@@ -131,7 +133,6 @@ rotor = BladeRow(
         # BladeBlockage(): 1,
         # *** Definitions
         WorkCoefficient(): (0, 1),
-        EndWallVelocities(): 0,
         # CoppageBladeLoading(): (0, 1),
         StaticTotalPressRatio(): (0, 1),
         StaticStaticPressRatio(): (0, 1),
@@ -144,7 +145,7 @@ vaneless_diff = VanelessDiffuser(
     in_constraints={},
     out_constraints={
         'geo': {
-            'rmid': Quantity(0.3055659, 'm'),
+            'rr_midspan': Quantity(0.3055659, 'm'),
             'heightRatio': 1.0,
         },
     },
@@ -171,7 +172,8 @@ x0 = ntw.system.get_initial_guess()
 kn = ntw.system.get_scaled_constraints()
 bnd = ntw.system.get_arguments_bounds()
 
-# IPOPT is very robust, KINSOL faster but fails more easily
+# IPOPT is more robust, takes variable limits into account -> For 'bi-stable' solutions
+# KINSOL is faster, sometimes converges on problems where ipopt struggles
 rootfinder = ntw.system.make_rootfinder(
     'kinsol',
     opts={'error_on_fail': True},
