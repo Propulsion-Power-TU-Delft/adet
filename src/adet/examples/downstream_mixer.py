@@ -11,13 +11,13 @@ from adet.components import BladeRow, Inlet, Shaft
 from adet.components import ComponentNetwork
 from adet.components.blade_row import DownstreamMixer
 from adet.components.blade_row import plot_from_nodes
-from adet.equations.definitions import BoundaryLayerRatios, IsentropicTotalEnthalpy
+from adet.equations.definitions import BoundaryLayerRatios, IsentropicProperties
 from adet.equations.fundamental import BladeBlockage
 from adet.equations.geometrical import MinimalCamberLine, ParabolicCamberline
 from adet.equations.nondimensional import TotalTotalExpansionEfficiency
 from adet.fluid.settings import ExternalFluidModel
 from adet.fluid.settings import FluidSettings
-from adet.losses.basic import PercentageEntropyLoss, PlaceHolderLoss, ZeroDeviation
+from adet.losses.basic import PlaceHolderLoss, ZeroDeviation
 from adet.losses.mixing import SieverdingBasePressure
 from adet.losses.profile import DentonProfileLoss, RectVelocityIncompressible
 from adet.registries import DefaultUnitsRegistry, GuessRegistry, VariableBoundsRegistry
@@ -39,6 +39,7 @@ NUM_SPAN = 1
 SCALED = True
 PLOTS = True
 PRINTS = True
+INITIAL_LOSS = RectVelocityIncompressible()
 
 # This counts the number of updates in an attribute
 abs_state = DebugAbstractState('REFPROP', 'air')
@@ -137,9 +138,8 @@ row = BladeRow(
         # |> Boundary layer properties
         BoundaryLayerRatios(): 1,
         BladeBlockage(): 1,
-        # DentonProfileLoss(): (0, 1),
-        RectVelocityIncompressible(): (0, 1),
         SieverdingBasePressure(): (0, 1),
+        INITIAL_LOSS: (0, 1),
         # Efficiency measures
     },
 )
@@ -172,7 +172,7 @@ ntw = ComponentNetwork(
 )
 
 if ntw.num_components == 2:
-    ntw.system.add_equation(IsentropicTotalEnthalpy(), (0, 3))
+    ntw.system.add_equation(IsentropicProperties(), (0, 3))
     ntw.system.add_equation(TotalTotalExpansionEfficiency(), (0, 3))
 
 ntw.system.build(SCALED)
@@ -182,20 +182,21 @@ rootfinder_is = ntw.system.make_rootfinder('ipopt')
 x0_is = ntw.system.get_initial_guess()
 kn_is = ntw.system.get_scaled_constraints()
 bnd_is = ntw.system.get_arguments_bounds()
-sol_is = solve_root_problem(
+solution = solve_root_problem(
     rootfinder_is,
     x0_is,
     kn_is,
     bnd_is,
     suppress_output=True,
     perturbate_guess=True,
-    delta_pert=0.05,
+    delta_pert=0.01,
 )
 
 # Write solution to nodes for post processing
-sol_dict_is = ntw.system.solution_to_dict(sol_is)
+sol_dict_is = ntw.system.solution_to_dict(solution)
 
-ntw.system.remove_equation(RectVelocityIncompressible, (0, 1))
+# = = = INITIALIZE = = =
+ntw.system.remove_equation(INITIAL_LOSS.__class__, (0, 1))
 ntw.system.add_equation(DentonProfileLoss(), (0, 1))
 ntw.system.build()
 
@@ -203,7 +204,7 @@ x0_loss = ntw.system.get_initial_guess(sol_dict_is)
 kn_loss = ntw.system.get_scaled_constraints()
 bnd_loss = ntw.system.get_arguments_bounds()
 rootfinder_loss = ntw.system.make_rootfinder('ipopt')
-sol_loss = solve_root_problem(
+solution = solve_root_problem(
     rootfinder_loss,
     x0_loss,
     kn_loss,
@@ -211,8 +212,9 @@ sol_loss = solve_root_problem(
     suppress_output=False,
     perturbate_guess=False,
 )
+# = = = = = = = = = =
 
-ntw.system.write_solution_to_nodes(sol_loss)
+ntw.system.write_solution_to_nodes(solution)
 ntw.print_structure()
 
 nodes = {}
