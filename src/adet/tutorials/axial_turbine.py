@@ -156,7 +156,7 @@ sol_dict = ntw.system.sol_to_dict(sol)
 
 PLOTS = True
 if PLOTS:
-    setup_mpl({'font.family': 'EB Garamond', 'font.size': 15})
+    setup_mpl({'font.size': 15})
 
     # *** Velocity triangles
     fig, axs = plt.subplots(2, 2, figsize=(10, 10))
