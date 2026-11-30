@@ -532,7 +532,7 @@ class Props:
         return 1.0 / self.state.rhomass()
 
     def polytropic_efficiency(
-        self, p0: float, h0: float, p1: float, h1: float, steps: int = 40
+        self, p0: float, h0: float, p1: float, h1: float, steps: int = 20
     ) -> float:
         """Polytropic efficiency of the compression (p0, h0) to (p1, h1).
 
@@ -551,14 +551,14 @@ class Props:
                 p = p_next
             return h
 
-        low, high = 0.2, 1.2
-        for _ in range(40):
-            mid = 0.5 * (low + high)
-            if end_enthalpy(mid) > h1:
-                low = mid  # too hot: the efficiency has to be higher
-            else:
-                high = mid
-        return 0.5 * (low + high)
+        # dh ~ 1/eta: fixed point on the enthalpy rise converges in a few passes
+        eta = 0.8
+        for _ in range(8):
+            new = eta * (end_enthalpy(eta) - h0) / (h1 - h0)
+            if abs(new - eta) < 1e-9:
+                return new
+            eta = new
+        return eta
 
 
 # === Preliminary design for the initial guess

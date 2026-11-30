@@ -194,8 +194,14 @@ class ScalingRegistry(BaseRegistry[PlainUnit, float]):
 
     DEFAULTS = DEFAULT_SCALES.copy()
 
+    _units_cache: dict[str, PlainUnit] = {}
+
     def _base_units_from_key(self, key: str):
-        return ureg(key).to_base_units().units
+        units = self._units_cache.get(key)
+        if units is None:
+            units = ureg(key).to_base_units().units
+            self._units_cache[key] = units
+        return units
 
     def set(self, key: str, value: float):
         units = self._base_units_from_key(key)

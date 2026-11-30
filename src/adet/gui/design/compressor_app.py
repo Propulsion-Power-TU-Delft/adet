@@ -171,6 +171,7 @@ class CaseyChart(MplCanvas):
     """
 
     point_moved = pyqtSignal(float, float)
+    released = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent, figsize=(5.5, 4.5))
@@ -197,6 +198,7 @@ class CaseyChart(MplCanvas):
             mew=2.5,
             zorder=10,
         )
+        self._background = None
         self._label = self.ax.annotate(
             '',
             (self.phi, self.beta),
@@ -216,6 +218,10 @@ class CaseyChart(MplCanvas):
             fontsize=8,
             color=COLORS['dim'],
         )
+        # Point and label are blitted over a cached map: dragging never redraws the map
+        self._point.set_animated(True)
+        self._label.set_animated(True)
+        self.mpl_connect('draw_event', self._on_draw)
         self.mpl_connect('button_press_event', self._on_press)
         self.mpl_connect('motion_notify_event', self._on_motion)
         self.mpl_connect('button_release_event', self._on_release)
@@ -279,7 +285,18 @@ class CaseyChart(MplCanvas):
         self._point.set_data([phi], [beta])
         self._label.xy = (phi, beta)
         self._label.set_text(f'η p = {eta_p:.3f}' if eta_p is not None else '')
-        self.redraw()
+        if self._background is None:
+            self.redraw()
+            return
+        self.restore_region(self._background)
+        self.ax.draw_artist(self._point)
+        self.ax.draw_artist(self._label)
+        self.blit(self.figure.bbox)
+
+    def _on_draw(self, _event):
+        self._background = self.copy_from_bbox(self.figure.bbox)
+        self.ax.draw_artist(self._point)
+        self.ax.draw_artist(self._label)
 
     # --- mouse interaction
     def _move_to(self, event):
@@ -299,7 +316,9 @@ class CaseyChart(MplCanvas):
             self._move_to(event)
 
     def _on_release(self, _event):
-        self._dragging = False
+        if self._dragging:
+            self._dragging = False
+            self.released.emit()
 
 
 class TriangleRow(QWidget):
@@ -447,6 +466,7 @@ class CompressorWindow(DesignWindow):
         self.triangles.views[1].set_absolute(True)
         self.triangles.views[1].on_angle_dragged = self._on_alpha2_dragged
         self.chart.point_moved.connect(self._on_point_moved)
+        self.chart.released.connect(self.request_solve)  # full redraw at the end
         self._update_visibility()
         self.request_solve()
 
@@ -516,11 +536,13 @@ class CompressorWindow(DesignWindow):
         self.results_table.set_values(
             {k: v for k, v in res.items() if k in self.results_table.specs}
         )
-        self.chart.set_map(res['psi'], snap.params['k_shape'], res['gamma'])
-        if self.chart._dragging:  # keep the point under the mouse
+        if (
+            self.chart._dragging
+        ):  # cheap feedback only; the full update comes on release
             self.chart.set_design(self.chart.phi, self.chart.beta, res['eta_p'])
-        else:
-            self.chart.set_design(snap.params['phi_t1'], res['beta_tt'], res['eta_p'])
+            return snap.warnings
+        self.chart.set_map(res['psi'], snap.params['k_shape'], res['gamma'])
+        self.chart.set_design(snap.params['phi_t1'], res['beta_tt'], res['eta_p'])
         self.triangles.update_stations(snap)
         self.meridional.draw_snapshot(snap)
         loss = snap.loss_breakdown

@@ -1046,7 +1046,8 @@ class SolveWorker(QObject):
         self._ticket += 1
         self._pending = (args, kwargs)
         self._set_busy(True)
-        self._timer.start()
+        if not self._timer.isActive():  # throttle: a steady stream must not starve it
+            self._timer.start()
 
     def flush(self):
         """Skip the debounce wait."""
