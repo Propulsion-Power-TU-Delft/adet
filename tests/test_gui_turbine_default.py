@@ -48,3 +48,10 @@ def test_default_turbine_physical_results(default):
     snap = default.snapshot()
     assert snap.converged
     assert all(station['height'] > 0 for station in snap.stations)
+
+
+def test_hot_inlet_converges_from_isentropic_start():
+    """1100 K inlet: the direct warm start fails, the isentropic fallback converges."""
+    be = TurbineBackend(TurbineConfig(), {'tt0': 1100.0})
+    assert be.converged
+    assert 0.85 < be.results()['eta_tt'] < 0.95

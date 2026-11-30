@@ -80,5 +80,6 @@ User report: **the initial turbine case does not converge** (default Traupel cas
 
 ## Session 4 update
 - Turbine default case now converges cold (`_solve_initial` uses bounds and `INITIAL_WALL_TIME=30 s`); test `tests/test_gui_turbine_default.py`.
-- Still open, turbine: inlet 1100 K does not converge (inlet-scaled guess finds a reversed-rotor root); default Zweifel 0.57 warning (pitch set by optimum solidity, `zweifel_*` defaults inactive); smooth-drag treatment (light snapshot, blitted Smith point, release signal) not yet applied; tip clearance / axial gap not exposed in GUI; remaining Traupel gaps above.
+- Turbine initial solve falls back to an isentropic start (zeta=0, then moved to the targets) when the direct start fails; as first choice it lands on reversed-rotor roots, so it is only a fallback. Inlet 1100 K now converges (test added).
+- Still open, turbine: default Zweifel 0.57 warning (pitch set by optimum solidity, `zweifel_*` defaults inactive); smooth-drag treatment (light snapshot, blitted Smith point, release signal) not yet applied; tip clearance / axial gap not exposed in GUI; remaining Traupel gaps above.
 - Still open: real-display check of both GUIs.

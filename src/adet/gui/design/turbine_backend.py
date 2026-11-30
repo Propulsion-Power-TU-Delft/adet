@@ -565,7 +565,39 @@ class TurbineBackend:
         ) and not self._guess:
             self._guess = self._warm_start()
         self._build()
-        self._solve_initial()
+        try:
+            self._solve_initial()
+        except RuntimeError as err:
+            if not self._solve_from_isentropic():
+                raise
+            logger.info(f'Direct start failed ({err}); isentropic start converged')
+
+    def _solve_from_isentropic(self) -> bool:
+        """Retry the initial solve from the isentropic stage (zero loss coefficients).
+
+        The lossless stage is solved first, then the loss coefficients are moved to
+        their values with Newton and continuation. Only for the simple loss model.
+        It is a fallback: as a first choice it lands on reversed-rotor roots in
+        cases that the direct start solves.
+        """
+        names = ('zeta_s', 'zeta_r')
+        if self.config.loss_model != 'simple' or not all(
+            n in active_params(self.config) for n in names
+        ):
+            return False
+        targets = {n: self.params[n] for n in names}
+        if all(v == 0.0 for v in targets.values()):
+            return False
+        self.params.update(dict.fromkeys(names, 0.0))
+        try:
+            self._build()
+            self._solve_initial()
+            self.set_params(targets)
+            return self.solve()
+        except RuntimeError:
+            return False
+        finally:
+            self.params.update(targets)
 
     # === Setup
     def _warm_start(self) -> dict[VarSpec, NDArray]:
