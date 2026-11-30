@@ -142,7 +142,7 @@ rotor = BladeRow(
 
 
 BOUNDS = {
-    n0.kin.BladeSpeed.Glob: (0.0, 500),
+    n0.kin.BladeSpeed.Glob: (0.0, 1000),  # impeller tip speed u2 ~ 590 m/s here
     n0.kin.Omega.Glob: (0.0, 1e4),
     n0.kin.FlowAngleRel.Glob: (-1.5, 0.0),
     n0.kin.Beta_tip.Glob: (-1.5, 0.0),

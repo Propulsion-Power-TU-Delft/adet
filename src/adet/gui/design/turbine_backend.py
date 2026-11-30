@@ -70,6 +70,10 @@ ZETA_N1 = ZETA.at_node(1)  # at the outlet of the row, as annotations need a nam
 
 RPM = 60.0 / (2.0 * math.pi)  # rad/s to rpm
 
+# [s] limit of the ipopt solve from the initial guess: the bounded default stage takes
+# about 2 s (the warm start solves two stages), the limit leaves room for slow machines
+INITIAL_WALL_TIME = 30.0
+
 # Recommended limits shown as warnings
 MAX_FLARE_DEG = 30.0
 MAX_MACH = 1.4
@@ -719,16 +723,21 @@ class TurbineBackend:
 
     def _solve_initial(self):
         system = self.ntw.system
+        # The bounds keep the iterates in the range of the fluid model: without them
+        # ipopt steps into temperatures above the CoolProp limit and takes the whole
+        # wall-time budget to fail
         try:
             rtfn = system.make_rootfinder(
                 'ipopt',
-                {'error_on_fail': True, 'ipopt.max_wall_time': SOLVER_WALL_TIME},
+                {'error_on_fail': True, 'ipopt.max_wall_time': INITIAL_WALL_TIME},
             )
-            sol = solve_root_problem(rtfn, self.x0, self.kn, suppress_output=True)
+            sol = solve_root_problem(
+                rtfn, self.x0, self.kn, self.bnd, suppress_output=True
+            )
         except RuntimeError:
             rtfn = system.make_rootfinder(
                 'ipopt',
-                {'error_on_fail': False, 'ipopt.max_wall_time': SOLVER_WALL_TIME},
+                {'error_on_fail': False, 'ipopt.max_wall_time': INITIAL_WALL_TIME},
             )
             sol = solve_root_problem(
                 rtfn, self.x0, self.kn, self.bnd, suppress_output=True

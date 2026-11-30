@@ -45,6 +45,7 @@ from adet.components import BladeRow, Inlet
 from adet.components.blade_row import StanitzVanelessDiffuser
 from adet.components.connections import Shaft
 from adet.components.network import ComponentNetwork
+from adet.deviation import ZeroDeviation
 from adet.equations import EquationBase
 from adet.equations.base_equation import LossApplier
 from adet.equations.fundamental import (
@@ -728,6 +729,11 @@ class CompressorBackend:
             bound_cond=bc,
             extra_equations=self._impeller_equations(loss),
         )
+        if self.config.slip_model == 'backstrom':
+            # The base outlet ZeroDeviation (node 1) is not overridden by the
+            # Backstrom slip, which spans nodes 0 and 1: it would be a surplus
+            # equation (as in examples/centr_compr_design.py)
+            rotor.remove_equation(ZeroDeviation, 1)
         components: list[Any] = [rotor]
         if full:
             diff_bc: dict[VarSpec, Any] = {

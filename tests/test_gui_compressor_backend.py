@@ -136,3 +136,12 @@ def test_window_offscreen(backend):
     assert snap.params['phi_t1'] == pytest.approx(0.09)
     assert snap.results['beta_tt'] == pytest.approx(4.2, rel=1e-6)
     window.close()
+
+
+def test_backstrom_slip_converges():
+    """Backstrom slip must replace the default ZeroDeviation at the rotor outlet."""
+    be = CompressorBackend(CompressorConfig(loss_model='casey', slip_model='backstrom'))
+    res = be.results()
+    assert be.converged
+    assert res['residual'] < 1e-6
+    assert res['psi'] == pytest.approx(0.64, rel=1e-6)

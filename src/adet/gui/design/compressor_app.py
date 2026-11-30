@@ -21,7 +21,7 @@ from typing import Any, cast
 import numpy as np
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QEvent, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from adet.components.blade_row import RowGeometry
@@ -463,8 +463,14 @@ class CompressorWindow(DesignWindow):
         self.add_page('Losses', [self.loss_chart], stretch=(1,))
 
         # The tip of V of the impeller outlet can be dragged to change alpha2
-        self.triangles.views[1].set_absolute(True)
-        self.triangles.views[1].on_angle_dragged = self._on_alpha2_dragged
+        self._alpha2_dragging = False
+        view = self.triangles.views[1]
+        view.set_absolute(True)
+        view.on_angle_dragged = self._on_alpha2_dragged
+        # The view has no release signal: watch the mouse release of its viewport
+        viewport = view._view.viewport()
+        assert viewport is not None
+        viewport.installEventFilter(self)
         self.chart.point_moved.connect(self._on_point_moved)
         self.chart.released.connect(self.request_solve)  # full redraw at the end
         self._update_visibility()
@@ -492,11 +498,27 @@ class CompressorWindow(DesignWindow):
             self._update_visibility()
 
     def _on_alpha2_dragged(self, angle: float):
-        self.set_params({'alpha2': min(max(math.degrees(angle), 50.0), 80.0)})
+        alpha2 = min(max(math.degrees(angle), 50.0), 80.0)
+        self._alpha2_dragging = True
+        snap = self._last_snapshot
+        if snap is not None:  # immediate feedback: V keeps its meridional and U
+            st = snap.stations[1]
+            v_mer = st['v_mer']
+            self.triangles.views[1].set_velocities(
+                v_mer * math.tan(math.radians(alpha2)), v_mer, st['u']
+            )
+        self.set_params({'alpha2': alpha2})
 
     def _on_point_moved(self, phi: float, beta: float):
         self.chart.set_design(phi, beta)  # immediate feedback; the solve follows
         self.set_params({'phi_t1': phi, 'beta_tt': beta})
+
+    def eventFilter(self, obj, event):
+        """End of an alpha2 drag: one full solve and redraw."""
+        if self._alpha2_dragging and event.type() == QEvent.Type.MouseButtonRelease:
+            self._alpha2_dragging = False
+            self.request_solve()
+        return super().eventFilter(obj, event)
 
     # --- solving (worker thread)
     def _config_for(self, state: dict[str, Any]) -> CompressorConfig:
@@ -526,7 +548,9 @@ class CompressorWindow(DesignWindow):
                 )
         except (RuntimeError, ValueError, ArithmeticError) as error:
             raise SolveFailed(f'The stage could not be designed: {error}') from error
-        return backend.snapshot(light=self.chart._dragging)
+        # Read when the job starts: a release during a light job is followed by a full
+        dragging = self.chart._dragging or self._alpha2_dragging
+        return backend.snapshot(light=dragging)
 
     # --- results (GUI thread)
     def on_result(self, result: CompressorSnapshot):
