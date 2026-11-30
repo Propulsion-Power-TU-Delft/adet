@@ -655,6 +655,7 @@ class CompressorSnapshot:
     loss_breakdown: dict[str, Any]
     warnings: list[str]
     geometry: dict[str, Any]
+    light: bool = False  # only ``results`` and ``params`` are filled (dragging)
 
 
 class CompressorBackend:
@@ -1121,7 +1122,9 @@ class CompressorBackend:
         dht = s_out['ht'] - ht_in
         dh_is = props.h_ps(s_out['pt'], entropy_in) - ht_in
         eta_tt = dh_is / dht
-        eta_p = props.polytropic_efficiency(pt_in, ht_in, s_out['pt'], s_out['ht'])
+        eta_p = props.polytropic_efficiency(
+            pt_in, ht_in, s_out['pt'], s_out['ht'], steps=5 if self.light else 20
+        )
         dh_is_imp = props.h_ps(s_imp['pt'], entropy_in) - ht_in
         eta_imp = dh_is_imp / (s_imp['ht'] - ht_in)
         # Static-to-total efficiency of the stage (exit static pressure)
@@ -1271,9 +1274,29 @@ class CompressorBackend:
             'r_hub': get(n0.geo.Rhub),
         }
 
-    def snapshot(self) -> CompressorSnapshot:
-        """Everything the GUI shows, as plain data (call it in the solver thread)."""
-        res = self.results()
+    def snapshot(self, light: bool = False) -> CompressorSnapshot:
+        """Everything the GUI shows, as plain data (call it in the solver thread).
+
+        ``light`` gives only the results (coarser polytropic efficiency), for the
+        real-time feedback while a point is dragged.
+        """
+        self.light = light
+        try:
+            res = self.results()
+        finally:
+            self.light = False
+        if light:
+            return CompressorSnapshot(
+                converged=self.converged,
+                config=self.config,
+                params=dict(self._params_ok),
+                results=res,
+                stations=[],
+                loss_breakdown={},
+                warnings=[],
+                geometry={},
+                light=True,
+            )
         return CompressorSnapshot(
             converged=self.converged,
             config=self.config,

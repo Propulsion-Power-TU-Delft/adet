@@ -526,19 +526,18 @@ class CompressorWindow(DesignWindow):
                 )
         except (RuntimeError, ValueError, ArithmeticError) as error:
             raise SolveFailed(f'The stage could not be designed: {error}') from error
-        return backend.snapshot()
+        return backend.snapshot(light=self.chart._dragging)
 
     # --- results (GUI thread)
     def on_result(self, result: CompressorSnapshot):
         snap = result
-        self._last_snapshot = snap
+        if not snap.light:
+            self._last_snapshot = snap
         res = snap.results
         self.results_table.set_values(
             {k: v for k, v in res.items() if k in self.results_table.specs}
         )
-        if (
-            self.chart._dragging
-        ):  # cheap feedback only; the full update comes on release
+        if snap.light:  # cheap feedback only; the full update comes on release
             self.chart.set_design(self.chart.phi, self.chart.beta, res['eta_p'])
             return snap.warnings
         self.chart.set_map(res['psi'], snap.params['k_shape'], res['gamma'])
