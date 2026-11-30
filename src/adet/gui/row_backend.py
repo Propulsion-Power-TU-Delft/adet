@@ -22,7 +22,7 @@ from adet.components import BladeRow, Inlet
 from adet.components.connections import Shaft
 from adet.components.network import ComponentNetwork
 from adet.equations.fundamental import FreeVortexDistribution
-from adet.fluid.ideal_eos import IdealGasState
+from adet.fluid.algebraic_eos import IdealGasState
 from adet.fluid.settings import FluidSettings
 from adet.solution import solve_root_problem
 from adet.tools.loggers import setup_logger
@@ -768,7 +768,7 @@ class RowBackend:
             'from adet.components.connections import Shaft',
             'from adet.components.network import ComponentNetwork',
             'from adet.equations import EquationBase',
-            'from adet.fluid.ideal_eos import IdealGasState  # noqa: F401',
+            'from adet.fluid.algebraic_eos import IdealGasState  # noqa: F401',
             'from adet.fluid.settings import FluidSettings',
             *equation_imports,
             'from adet.solution import solve_root_problem',

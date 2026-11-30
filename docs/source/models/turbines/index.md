@@ -12,4 +12,5 @@ tip_clearance
 friction
 mixing
 generic
+traupel
 ```

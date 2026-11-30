@@ -153,6 +153,13 @@ class Nondimensional(VariableEnum):
     LaxByOutRadius = VarSpec('lax_by_outrad', '')
     DegreeOfReaction = VarSpec('reactDegree', '', scalar=True)
     DegreeOfReactionTS = VarSpec('reactDegree_ts', '', scalar=True)
+    # --- Casey compressor model (adet.losses.compressors.casey)
+    EtaPoly = VarSpec('eta_poly', '', 0.85, scalar=True)
+    MachU2 = VarSpec('mach_u2', '', 1.0, scalar=True)
+    # Equivalent flow function phi' = 4 phi_t1 M_u2^3 / (pi k), Casey & Rusch (2013)
+    PhiPrime = VarSpec('phi_prime', '', 0.3, scalar=True)
+    # Pressure recovery coefficient (p3 - p2) / (pt2 - p2) of a diffuser
+    PressRecovery = VarSpec('press_recovery', '', 0.5)
 
 
 class Losses(VariableEnum):
@@ -178,6 +185,8 @@ class Losses(VariableEnum):
     Ds_secondary = VarSpec('ds_secondary', 'J / kg / K')
     Ds_total = VarSpec('ds_total', 'J / kg / K')
     Ds_main = VarSpec('ds_main', 'J / kg / K')
+    # Traupel model (adet.losses.turbines.traupel): end-wall flare contribution
+    Ds_flare = VarSpec('ds_flare', 'J / kg / K')
 
 
 class OtherVariables(VariableEnum):
@@ -233,6 +242,20 @@ class OtherVariables(VariableEnum):
     DiffFricConst = VarSpec('k_diff', '')
     VoluteF1 = VarSpec('f1_vol', '', 0.8)
     VoluteF2 = VarSpec('f2_vol', '', 0.8)
+    # --- Traupel loss model (adet.losses.turbines.traupel): coefficients w.r.t.
+    # the ideal kinetic energy (v1is^2 - v1^2) / v1is^2 and their ingredients
+    ZetaP0 = VarSpec('zeta_p0', '', 0.03)
+    ChiRe = VarSpec('chi_re', '', 1.0)
+    ChiMach = VarSpec('chi_mach', '', 1.0)
+    ZetaProfile = VarSpec('zeta_prof', '', 0.03)
+    ZetaTE = VarSpec('zeta_te', '', 0.005)
+    ZetaShock = VarSpec('zeta_sw', '', 0.0)
+    Zeta2D = VarSpec('zeta_2d', '', 0.03)
+    ZetaSecondary = VarSpec('zeta_sec', '', 0.02)
+    ZetaAnnulus = VarSpec('zeta_ans', '', 0.005)
+    Zeta3D = VarSpec('zeta_3d', '', 0.02)
+    ZetaFlare = VarSpec('zeta_eps', '', 0.0)
+    ZetaTraupel = VarSpec('zeta_net', '', 0.05)
 
 
 class MixtureVariables(VariableEnum):

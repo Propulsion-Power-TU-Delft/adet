@@ -71,6 +71,15 @@ Turbines
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: adet.losses.turbines.traupel
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: adet.losses.turbines.traupel_charts
+   :members:
+   :show-inheritance:
+
 Deviation Models
 ----------------
 

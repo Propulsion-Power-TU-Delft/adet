@@ -2,7 +2,12 @@
 
 from PyQt6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView
 from PyQt6.QtGui import QPainter
-from adet.gui.entities import DraggablePoint, Line, SymmetricLine, CubicBezierLine
+from adet.gui.entities import (
+    CubicBezierLine,
+    DraggablePoint,
+    SimpleLine,
+    SymmetricLine,
+)
 
 
 class EntitiesTestView(QGraphicsView):
@@ -30,9 +35,9 @@ class EntitiesTestView(QGraphicsView):
         scene.addItem(self.point_y_constrained)
 
         # Create lines connecting points
-        self.line1 = Line(self.point_free, self.point_x_constrained)
-        self.line2 = Line(self.point_x_constrained, self.point_y_constrained)
-        self.line3 = Line(self.point_y_constrained, self.point_free)
+        self.line1 = SimpleLine(self.point_free, self.point_x_constrained)
+        self.line2 = SimpleLine(self.point_x_constrained, self.point_y_constrained)
+        self.line3 = SimpleLine(self.point_y_constrained, self.point_free)
 
         # Add lines to scene
         scene.addItem(self.line1)
