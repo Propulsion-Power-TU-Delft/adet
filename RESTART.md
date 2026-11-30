@@ -62,7 +62,7 @@ Real-time dragging of the compressor Casey-Rusch map point (each drag step is Ne
 1. Not verified on a real display (only `QT_QPA_PLATFORM=offscreen`, with a synthetic drag script). Check feel with `uv run run_design_gui.py compressor`; if still laggy, remaining per-step cost is `_accept` -> `sol_to_dict` (a light path could skip it) and results() station lookups (`get_value` goes through pint/registry).
 2. Everything under "Known gaps" item 3 and 5 above still stands (R134a numbers vs slide, `detailed` loss mode untested, missing `casey_compressor_design.py` example, left panel clipped in `common.py`).
 3. Dragging the alpha2 tip of the triangle (`_on_alpha2_dragged`) still triggers full (non-light) solves and redraws of all views: not made smooth.
-4. **TODO: the backsweep (backstroke) slip model is not well defined.** Review the slip options (`SlipName`, Wiesner in `casey.py`, `slip_model` choice in `compressor_backend.py`) for how blade backsweep (beta2) enters the slip factor, and check against the lecture 8 slides (Casey methodology); define/validate it before trusting alpha2 and the work input.
+4. **TODO: the Backstrom slip model is not well defined.** Define it properly (Backstrom's unified slip factor model for centrifugal impellers, which depends on blade number/loading and backsweep beta2) and check it against the lecture 8 slides. Review the slip options (`SlipName`, Wiesner in `casey.py`, `slip_model` choice in `compressor_backend.py`) and how the Backstrom option is currently implemented before trusting alpha2 and the work input.
 5. Only the map point is blitted; changing psi/k/gamma rebuilds contours (`set_map`, ~100 ms), fine for sliders but not instant.
 
 ### Next session: TURBINE (not started this session)
