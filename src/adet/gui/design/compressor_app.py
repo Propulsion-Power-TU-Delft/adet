@@ -475,6 +475,7 @@ class CompressorWindow(DesignWindow):
         self.set_params({'alpha2': min(max(math.degrees(angle), 50.0), 80.0)})
 
     def _on_point_moved(self, phi: float, beta: float):
+        self.chart.set_design(phi, beta)  # immediate feedback; the solve follows
         self.set_params({'phi_t1': phi, 'beta_tt': beta})
 
     # --- solving (worker thread)
@@ -516,7 +517,10 @@ class CompressorWindow(DesignWindow):
             {k: v for k, v in res.items() if k in self.results_table.specs}
         )
         self.chart.set_map(res['psi'], snap.params['k_shape'], res['gamma'])
-        self.chart.set_design(snap.params['phi_t1'], res['beta_tt'], res['eta_p'])
+        if self.chart._dragging:  # keep the point under the mouse
+            self.chart.set_design(self.chart.phi, self.chart.beta, res['eta_p'])
+        else:
+            self.chart.set_design(snap.params['phi_t1'], res['beta_tt'], res['eta_p'])
         self.triangles.update_stations(snap)
         self.meridional.draw_snapshot(snap)
         loss = snap.loss_breakdown

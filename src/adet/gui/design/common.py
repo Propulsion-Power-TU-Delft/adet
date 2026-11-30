@@ -1013,6 +1013,7 @@ class SolveWorker(QObject):
     (casadi, CoolProp) must not be used elsewhere meanwhile.
     """
 
+    deliver_stale = False  # True: show intermediate results of superseded requests
     started = pyqtSignal()
     result_ready = pyqtSignal(object)
     failed = pyqtSignal(str, str)
@@ -1070,6 +1071,8 @@ class SolveWorker(QObject):
         if job is not None:
             job.wait()
         stale = ticket != self._ticket  # a newer request exists
+        if stale and self.deliver_stale and not message:
+            self.result_ready.emit(result)  # progressive update while dragging
         if stale:
             self._start_pending()  # newest one now (debounce already elapsed or running)
             if self._pending is None and self._job is None:
@@ -1158,6 +1161,7 @@ class DesignWindow(QMainWindow):
         self.banner = StatusBanner()
         self.results_table = ResultsTable(results, columns=result_columns)
         self.worker = SolveWorker(self._run_solve, parent=self)
+        self.worker.deliver_stale = True  # smooth feedback while dragging
         self._defaults_fluid = fluid
         self._defaults_inlet = inlet
 
