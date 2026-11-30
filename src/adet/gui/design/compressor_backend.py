@@ -661,6 +661,8 @@ class CompressorSnapshot:
 class CompressorBackend:
     """Solved impeller + vaneless diffuser stage with parameter updates by Newton."""
 
+    light = False  # coarse results while a point is dragged (see ``snapshot``)
+
     def __init__(
         self,
         config: CompressorConfig | None = None,
