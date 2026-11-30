@@ -584,7 +584,8 @@ class TurbineBackend:
             self._guess = self._warm_start()
         self._build()
         try:
-            self._solve_initial()
+            if not (self._guess and self._solve_from_guess()):
+                self._solve_initial()
         except RuntimeError as err:
             if not self._solve_from_isentropic():
                 raise
@@ -784,6 +785,40 @@ class TurbineBackend:
         )
         self._kn_index = {spec: i for i, spec in enumerate(system.data.boun_cond)}
         self._postproc_state = config.fluid.make_state()
+
+    def _solve_from_guess(self) -> bool:
+        """KINSOL from the warm-start solution (the first point solved by ipopt).
+
+        As in the row GUI: ipopt solves the first point, the converged solution
+        starts the following solves. Returns False (nothing stored) if KINSOL does
+        not give a physical root, then ipopt solves the full problem.
+        """
+        system = self.ntw.system
+        residual_finder: Any = getattr(system, 'make_rootfinder')(
+            'ipopt', {'error_on_fail': False}
+        )
+        self._residual_fn = residual_finder.get_function('nlp_g')
+        rtfn = system.make_rootfinder('kinsol', {'max_iter': 200})
+        try:
+            sol = _run_with_timeout(
+                lambda: solve_root_problem(
+                    rtfn, self.x0, self.kn, suppress_output=True
+                ),
+                SOLVER_WALL_TIME,
+            )
+        except (RuntimeError, TimeoutError):
+            return False
+        if not np.all(np.isfinite(sol)) or not self._small_residual(sol):
+            return False
+        sol_dict = system.sol_to_dict(sol)
+        if not self._physical(sol_dict):
+            return False
+        self.sol_dict = sol_dict
+        self._sol = sol
+        self._newton = system.make_rootfinder('newton', {'max_iter': 25})
+        self._kn_ok = [k.copy() for k in self.kn]
+        self.converged = True
+        return True
 
     def _solve_initial(self):
         if self._tight:
