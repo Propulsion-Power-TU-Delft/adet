@@ -1,0 +1,26 @@
+# Traupel trailing-edge base-pressure loss zeta_h (nomogram, top-left of Abb. 8.4.5).
+# Source: pdfs/Traupel_ThermischeTurbomaschinen.pdf, PDF page 424 (book p. 407), Abb. 8.4.5, eq. 8.4(7). Digitized at 400 dpi by pixel tracing.
+# Nomogram: abscissa x = Delta_a / (chi_M chi_R zeta_p0) (0..10), Delta_a = d_te / (t sin alpha_1) (eq. 8.4(9)).
+# The left curve gives an un-labelled ordinate Y (normalised here to 0 at the ray origin and 1 at the top frame);
+# the rays Delta_a = 0.04..0.2 then give zeta_h. The rays are linear in Delta_a within digitization accuracy:
+# zeta_h = K_H * Delta_a * Y(x) with K_H = 0.28 (see traupel.py, TE_BASE_PRESSURE_FACTOR).
+# The curve starts at x ~ 1 (below that it is extrapolated linearly to Y(0) = 0, an assumption).
+# Book: the effect is fully present above Re = 1.5e5 and vanishes below Re = 8e4 (elliptic blend in between).
+x,y
+0.0,0.0
+1.0,0.27
+1.16,0.309
+1.46,0.361
+1.78,0.414
+2.10,0.466
+2.47,0.518
+2.75,0.571
+3.05,0.623
+3.30,0.665
+3.45,0.675
+4.27,0.728
+5.35,0.780
+6.50,0.835
+7.70,0.885
+9.10,0.937
+9.90,0.960

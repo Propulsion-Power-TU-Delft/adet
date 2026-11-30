@@ -51,16 +51,19 @@ $$
 \zeta_{p0} &= \zeta_{p0}(\alpha_0,\alpha_1), \qquad
 \chi_{Re} = \chi_{Re}\!\left(Re,\ 10^3\epsilon/c\right), \quad Re=\frac{\rho_1 w_1 c}{\mu_1} \\
 \chi_{M} &= \chi_{M}(M_1), \quad M_1 = \frac{w_1}{a_1} \\
-\zeta_{TE} &= \epsilon_{te}(\alpha_0,\alpha_1)\,\frac{d_{te}/s}{(d_{te}/s)_{ref}}, \qquad
+\zeta_{TE} &= \zeta_h + \zeta_C, \qquad \Delta_a = \frac{d_{te}}{s\sin\alpha_1}, \qquad
+\zeta_h = 0.28\,\Delta_a\,Y\!\left(\frac{\Delta_a}{\chi_M\chi_{Re}\zeta_{p0}}\right) f_{Re}, \qquad
+\zeta_C = \left(\frac{\Delta_a\sin\alpha_1}{1-\Delta_a}\right)^2 \\
 \zeta_{SW} = \frac{4}{3(\gamma+1)^2}\,\frac{\left(M_n^2-1\right)_+^3}{M_1^2}, \quad M_n = 1 + k_{sh}(M_1-1)
 \end{aligned}
 $$
 
 with the chord $c$, the absolute roughness $\epsilon$ (`n1.geo.AbsRoughness`), the trailing-edge thickness $d_{te}$ (`n1.geo.BldThick`) and the pitch $s$.
 
-**Interpretation.** The lecture gives the $\zeta_{p0}$, $\chi_{Re}$ and $\chi_M$ charts but no formula for $\zeta_{TE}$ and $\zeta_{SW}$:
+**Trailing edge (from the book).** The lecture gives no formula for $\zeta_{TE}$; it is taken from Traupel's book, eqs. 8.4(7)-(9) (`pdfs/Traupel_ThermischeTurbomaschinen.pdf`, p. 407-409). $\zeta_h$ is the base-pressure loss read from the nomogram of Abb. 8.4.5 (chart `zeta_h`, digitized; the rays of the nomogram are linear in $\Delta_a$ with slope 0.28), and $f_{Re}$ blends it in elliptically between $Re=8\cdot10^4$ (no effect) and $1.5\cdot10^5$ (full effect). $\zeta_C$ is the Carnot loss of the sudden expansion behind the trailing edge. The $\epsilon$ chart of the lecture (slide 88, right, `eps_te`) is Traupel's mean *glide ratio* (Gleitzahl, a cross-check of $\zeta_{p0}$), not a trailing-edge loss, and is not used.
 
-- The chart of $\epsilon_{te}$ (slide 88, right) is read as the trailing-edge loss at the reference relative thickness $(d_{te}/s)_{ref}=2\%$, scaled linearly with the actual thickness. The reference is an assumption.
+**Interpretation.** The lecture and the book give no usable formula for $\zeta_{SW}$:
+
 - The shock loss is the weak-shock entropy rise of a normal shock at the effective normal Mach number $M_n$ (zero for $M_1\le1$) with $k_{sh}=0.5$. It can be disabled (`include_shock=False`) because $\chi_M$ already contains part of the effect of the shocks on the measured loss.
 - The curve of the Mach chart is selected with `mach_variant` (0 = curve *a*, 1 = curve *b*). The lecture does not say how they differ.
 
@@ -83,7 +86,29 @@ $$
 
 $F$ is the flow-turning chart of the lecture (curves of $c_0/c_1$ for a stator and $w_1/w_2$ for a rotor, that is $W_0/W_1$ in the relative frame), $\bar h$ the mean blade height, $b_{ax}$ the axial chord and $\epsilon$ the flare angle of the end walls (`n1.geo.FlareAngle`). The design rule of the lecture is $\epsilon<30^\circ$.
 
-**Interpretation.** The annulus loss $\zeta_{ANS}$ has no formula in the lecture; it is modelled as the dissipation of the two end-wall boundary layers with the dissipation coefficient $C_d$ (`n1.oth.CdProfile`, 0.002 by default). The reference $\zeta_{2D,0}$ is taken as the basic profile loss $\zeta_{p0}$, and $F(s/h)$ as the product of the flow-turning factor $F$ and the pitch-to-height ratio.
+The book's residual loss, eq. 8.4(11), $\zeta_{rest} = (\zeta_p/\zeta_{p0})\,F\,t/l + \zeta_a$, confirms $\zeta_{2D,0}=\zeta_{p0}$ and $F(s/h)$ = $F\cdot s/\bar h$. In the book, $\zeta_a$ is the axial-gap correction, eq. 8.4(13),
+
+$$
+\zeta_a = \frac{0.04\,\delta_a}{\bar h\sin\alpha_1}
+$$
+
+with $\delta_a$ the axial gap downstream of the row (`n1.geo.AxialGap`): class {py:class}`adet.losses.turbines.traupel.TraupelThreeDLossAxialGap`, `traupel_equations(annulus_model='axial_gap')`. The default `annulus_model='dissipation'` keeps the end-wall boundary-layer dissipation above with $C_d$ (`n1.oth.CdProfile`, 0.002 by default), an assumption.
+
+The book also gives a correction for very short blades, $l/t < (7\ldots10)\sqrt{\zeta_p}$, eq. 8.4(16), which is not implemented.
+
+## Tip clearance
+
+*Class:* {py:class}`adet.losses.turbines.traupel.TraupelTipClearanceLoss`
+
+*Citation:* Traupel, *Thermische Turbomaschinen*, eqs. 8.4(19)-(20), Abb. 8.4.16.
+
+For free-ending (unshrouded) blades
+
+$$
+\zeta_{tip} = K_\delta\!\left(\sin\alpha_1,\ \frac{\delta}{c}-0.002,\ \frac{|\Delta W_u|}{W_m}\right)\frac{\max(\delta-0.002\,c,\,0)}{\bar h}\,\frac{D_{gap}}{D_m}
+$$
+
+with the radial clearance $\delta$ (`n1.geo.TipClearance`), $D_{gap}$ the tip (rotor) or hub (stator) diameter. $K_\delta$ is the digitized chart `k_delta` (ETH multistage measurements, valid for $\sin\alpha_1 = 0.3\ldots0.5$, extended flat outside). It is enabled with `traupel_equations(..., tip_clearance=True)`, which also swaps the closure for {py:class}`adet.losses.turbines.traupel.TraupelEntropyLossTip` (tip share in `Ds_leakage`). Shrouded rows with labyrinth seals (eqs. 8.4(24)-(27)) are not modelled.
 
 ## Entropy closure
 

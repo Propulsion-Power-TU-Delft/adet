@@ -111,7 +111,7 @@ def _profile_inputs(**overrides):
     return inputs
 
 
-def _expected_profile(inp, variant=0, te_ref=0.02):
+def _expected_profile(inp, variant=0):
     a_in, a_out, _ = traupel_angles(inp['beta0'], inp['beta1'])
     a_in, a_out = _val(a_in), _val(a_out)
     mach = inp['w1'] / inp['a1']
@@ -121,8 +121,13 @@ def _expected_profile(inp, variant=0, te_ref=0.02):
         traupel_charts.evaluate('chi_re', reynolds, 1e3 * inp['rough1'] / inp['chord1'])
     )
     chi_m = float(traupel_charts.evaluate('chi_m', mach, variant))
-    eps = float(traupel_charts.evaluate('eps_te', a_in, a_out))
-    zeta_te = eps * inp['te_thick1'] / inp['pitch1'] / te_ref
+    # Book eqs. 8.4(7)-(9): base pressure (nomogram) + Carnot loss (Re > 1.5e5)
+    sin_out = np.sin(np.radians(a_out))
+    delta_a = inp['te_thick1'] / (inp['pitch1'] * sin_out)
+    y_nomo = float(
+        traupel_charts.evaluate('zeta_h', delta_a / (chi_re * chi_m * zeta_p0))
+    )
+    zeta_te = 0.28 * delta_a * y_nomo + (delta_a * sin_out / (1 - delta_a)) ** 2
     return zeta_p0, chi_re, chi_m, zeta_te
 
 
@@ -146,7 +151,7 @@ class TestProfileLoss:
         assert len(res) == len(TraupelProfileLoss.config.manual_units)
         np.testing.assert_allclose([_val(r) for r in res], 0.0, atol=1e-9)
 
-    def test_trailing_edge_loss_is_linear_in_thickness(self):
+    def test_trailing_edge_loss_grows_with_thickness(self):
         model = TraupelProfileLoss()
         kwargs = dict(zeta_p0=0.0, chi_re=0.0, chi_mach=0.0, zeta_prof=0.0, zeta_sw=0.0)
 
@@ -157,7 +162,8 @@ class TestProfileLoss:
             return -_val(res[4])
 
         assert te_loss(0.0) == pytest.approx(0.0)
-        assert te_loss(0.0014) == pytest.approx(2 * te_loss(0.0007), rel=1e-9)
+        thin, thick = te_loss(0.0007), te_loss(0.0014)
+        assert 0.0 < thin < thick < 0.05
 
     def test_shock_loss_only_for_supersonic_exit(self):
         model = TraupelProfileLoss()
@@ -433,3 +439,31 @@ class TestStage:
 
 def test_degree_conversion_constant():
     assert np.pi * DEG == pytest.approx(180.0)
+
+
+class TestBookTerms:
+    """Terms taken from Traupel's book (trailing edge Re onset, tip clearance)"""
+
+    def test_trailing_edge_base_pressure_vanishes_at_low_reynolds(self):
+        te = TraupelProfileLoss.trailing_edge_zeta
+        args = (0.0007, 0.035, 20.0, 0.03, 1.0, 1.0)
+        low, high = _val(te(*args, 5e4)), _val(te(*args, 3e5))
+        delta_a = 0.0007 / (0.035 * np.sin(np.radians(20.0)))
+        carnot = (delta_a * np.sin(np.radians(20.0)) / (1 - delta_a)) ** 2
+        assert low == pytest.approx(carnot, rel=1e-3)
+        assert high > low
+
+    def test_k_delta_chart_reproduces_the_book_points(self):
+        assert float(
+            traupel_charts.evaluate('k_delta', 0.35, 0.02, 3.5)
+        ) == pytest.approx(6.2, abs=0.05)
+        assert float(
+            traupel_charts.evaluate('k_delta', 0.5, 0.06, 1.0)
+        ) == pytest.approx(1.5, abs=0.05)
+
+    def test_traupel_equations_options(self):
+        kinds = lambda **kw: {type(e).__name__ for e in traupel_equations(**kw)}
+        assert 'TraupelThreeDLossAxialGap' in kinds(annulus_model='axial_gap')
+        tip = kinds(row_kind='rotor', tip_clearance=True)
+        assert {'TraupelTipClearanceLoss', 'TraupelEntropyLossTip'} <= tip
+        assert 'TraupelEntropyLoss' not in tip

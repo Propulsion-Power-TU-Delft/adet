@@ -53,6 +53,11 @@ Compressors
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: adet.losses.compressors.casey
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 Turbines
 --------
 

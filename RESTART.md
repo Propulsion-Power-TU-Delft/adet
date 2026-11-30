@@ -34,10 +34,16 @@ Done and verified (128 tests pass; both apps build, solve and render offscreen):
 - Casey helpers/equations in `casey.py` (efficiency correlation, optimal inlet, map, Wiesner slip, diffuser recovery); compressor backend/app (Casey-Rusch map, triangles, meridional, losses, results).
 - Shared framework `gui/design/common.py`, launcher `run_design_gui.py`.
 
+Traupel book pass (`pdfs/Traupel_ThermischeTurbomaschinen.pdf`, section 8.4, PDF pp. 420-437):
+- The lecture's `eps_te` chart is Traupel's mean glide ratio (Gleitzahl), NOT a TE loss. zeta_TE now follows book eqs. 8.4(7)-(9): zeta_h (base pressure, nomogram Abb. 8.4.5 digitized -> `data/traupel/zeta_h.csv`, zeta_h = 0.28 Delta_a Y(x), elliptic Re onset 8e4..1.5e5) + zeta_C (Carnot). `te_ref_ratio` removed.
+- Book eq. 8.4(11) confirms zeta_2D0 = zeta_p0 and F*s/h.
+- New: `TraupelThreeDLossAxialGap` (book zeta_a = 0.04 delta_a/(l sin a1), eq. 8.4(13), `n1.geo.AxialGap`), `traupel_equations(annulus_model='axial_gap')`.
+- New: `TraupelTipClearanceLoss` + `TraupelEntropyLossTip` (eqs. 8.4(19)-(20), K_delta chart Abb. 8.4.16 digitized by eye -> `data/traupel/k_delta.csv`; `n1.geo.TipClearance`, `n1.oth.ZetaTip`, `Ds_leakage`), `traupel_equations(tip_clearance=True)`; BCs via `traupel_bound_cond(tip_clearance=, axial_gap=)`.
+- Docs: `traupel.md` updated; `casey.md` added to compressor toctree and `losses.rst`. 131 tests pass.
+
 Known gaps / next steps:
-1. Traupel assumptions (lecture has no formula/chart): zeta_TE (scaled eps chart, 2% ref), zeta_SW (weak normal shock), zeta_ANS (CdProfile), zeta_2D0 = zeta_p0; Mach curve a/b choice (`mach_variant`). Digitization guesses: `c_by_t_opt` curve labels for alpha_out 15/20/25, `chi_re` roughness curves continued flat. No tip-leakage term.
+1. Traupel remaining assumptions: zeta_SW (weak normal shock; book suggests chi_M=1 below M=1 for flared annuli + jet-deflection loss of section 6.13, not modelled); chi_M a/b (lecture curves differ from the book's curves 1-4, Abb. 8.4.5 top right: not digitized); `c_by_t_opt` 15/20/25 labels (book Abb. 8.4.1 is the same figure, still ambiguous); `chi_re` roughness curves continued flat; default annulus model still the CdProfile dissipation. Not implemented from the book: short-blade correction 8.4(16), fan loss zeta_f (Abb. 8.4.7), labyrinth/shrouded leakage 8.4(24)-(27), lacing wires, disc friction/ventilation. GUI does not expose tip clearance / axial gap yet.
 2. Traupel does not converge with an ideal gas; multi-span CO2 can fail in kinsol; default Traupel solidity gives Zweifel ~0.56 (warning shows by default).
-3. Casey: `casey_rusch_map` is analytic (qualitative vs slide 18). R134a case gives Mu2 1.52-1.57, Mw1 1.02-1.09 vs lecture 1.56/1.02; ns/Ds 0.84/3.3 vs slide 0.95/2.3 (slide inconsistent with psi=0.64). `detailed` impeller-loss mode untested. Missing: `casey_compressor_design.py` example, `casey` exports in `losses/compressors/__init__.py`, docs toctree/reference entry for `casey.md`. `examples/centr_compr_design.py` BladeSpeed bound (500 m/s) too low for the fuel-cell case.
+3. Casey: `casey_rusch_map` is analytic (qualitative vs slide 18). R134a case gives Mu2 1.52-1.57, Mw1 1.02-1.09 vs lecture 1.56/1.02; ns/Ds 0.84/3.3 vs slide 0.95/2.3 (slide inconsistent with psi=0.64). `detailed` impeller-loss mode untested. Missing: `casey_compressor_design.py` example. `examples/centr_compr_design.py` BladeSpeed bound (500 m/s) too low for the fuel-cell case.
 4. `sol_to_dict` boundary-condition properties go stale after parameter changes (compressor backend works around it; check turbine).
 5. GUI: left panel clipped at fluid/loss-switch widgets (`common.py`); not yet run on a real display with the launcher (`uv run run_design_gui.py turbine|compressor`); offscreen shows tofu glyphs only because of missing fonts.
-6. Root `run_gui.py` imports non-existent `adet.gui.gui_app`.

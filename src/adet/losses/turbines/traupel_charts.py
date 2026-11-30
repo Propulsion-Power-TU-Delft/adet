@@ -35,6 +35,8 @@ What each chart means in Traupel's method
     bundle near alpha_in = 40 deg were assigned to alpha_out = 15, 20, 25 by circle order (interpretation). The dashed
     straight lines in the lower right of the chart are not digitized.
 
+Book charts (Traupel, Thermische Turbomaschinen, section 8.4): ``zeta_h`` (trailing-edge base-pressure nomogram, Abb. 8.4.5) and
+``k_delta`` (tip-clearance factor, Abb. 8.4.16). NOTE: ``eps_te`` is Traupel's mean glide ratio (Gleitzahl), not a TE loss.
 Charts that could not be taken from the lecture: there is no chart or formula for ``zeta_TE``, ``zeta_SW`` (trailing-edge
 shock loss) and ``zeta_ANS`` (annulus loss) in the lecture; these have to be modelled elsewhere.
 
@@ -65,7 +67,17 @@ import casadi as cs
 import numpy as np
 from numpy.typing import NDArray
 
-CHART_NAMES = ('zeta_p0', 'eps_te', 'chi_re', 'chi_m', 'f_sec', 'f_z', 'c_by_t_opt')
+CHART_NAMES = (
+    'zeta_p0',
+    'eps_te',
+    'chi_re',
+    'chi_m',
+    'f_sec',
+    'f_z',
+    'c_by_t_opt',
+    'zeta_h',
+    'k_delta',
+)
 
 DATA_FOLDER = Path(__file__).resolve().parents[4] / 'data' / 'traupel'
 
@@ -109,6 +121,17 @@ CHART_DOC: dict[str, str] = {
         'lecture 5, slide 92 (PDF p.91). Printed curves alpha_out = 10,15,20,25,30,35,45 deg over alpha_in 15..165 deg (10 deg curve 62..132). '
         'Flat clamped outside.'
     ),
+    'zeta_h': (
+        'zeta_h(x) -> Y [-]. Trailing-edge base-pressure nomogram curve of Traupel (book Abb. 8.4.5, top left), '
+        'x = Delta_a / (chi_M chi_R zeta_p0), 0..10; zeta_h = 0.28 Delta_a Y. Source: Traupel, Thermische '
+        'Turbomaschinen, p. 407. Flat clamped above 9.9.'
+    ),
+    'k_delta': (
+        'k_delta(sin_out, x_clear, load) -> K_delta [-]. Tip-clearance factor for free-ending blades (book '
+        'Abb. 8.4.16). sin_out = sin of the outlet angle from the circumferential direction (0.30..0.50), x_clear = '
+        'delta/s - 0.002 (0.01..0.06), load = Delta c_u / c_m (1..4). Curves extended linearly over the load axis '
+        '(K_delta >= 0.5), clamped in sin_out and x_clear. Source: Traupel, Thermische Turbomaschinen, p. 417.'
+    ),
 }
 
 _ARGS = {
@@ -119,6 +142,8 @@ _ARGS = {
     'f_sec': ('delta_alpha_deg', 'vel_ratio'),
     'f_z': ('flare_angle_deg',),
     'c_by_t_opt': ('alpha_in_deg', 'alpha_out_deg'),
+    'zeta_h': ('x',),
+    'k_delta': ('sin_out', 'x_clear', 'load'),
 }
 
 
@@ -165,12 +190,21 @@ def _series(name: str) -> dict[float, tuple[NDArray, NDArray]]:
     return _split_series(_read_csv(_SERIES_FILE[name]))
 
 
-def chart_series(name: str) -> dict[float, tuple[NDArray, NDArray]]:
+def chart_series(
+    name: str,
+) -> dict[float | tuple[float, float], tuple[NDArray, NDArray]]:
     """Raw digitized curves ``{curve_parameter: (x, y)}`` of a chart (copy)."""
     _check(name)
-    if name == 'f_z':
-        d = _read_csv('f_z.csv')
+    if name in ('f_z', 'zeta_h'):
+        d = _read_csv(f'{name}.csv')
         return {0.0: (d[:, 0], d[:, 1])}
+    if name == 'k_delta':
+        d = _read_csv('k_delta.csv')
+        return {
+            (float(a), float(b)): (d[sel, 2], d[sel, 3])
+            for a, b in {(r[0], r[1]) for r in d}
+            for sel in [(d[:, 0] == a) & (d[:, 1] == b)]
+        }
     return {k: (x.copy(), y.copy()) for k, (x, y) in _series(name).items()}
 
 
@@ -312,11 +346,41 @@ def _build(name: str, method: str) -> cs.Function:
         fg = np.arange(0.0, d[-1, 0] + 1e-9, 1.0)
         itp = _interpolant('f_z', [fg], np.interp(fg, d[:, 0], d[:, 1]), method)
         out = itp(_clamp(syms[0], fg[0], fg[-1]))
+    elif name == 'zeta_h':
+        d = _read_csv('zeta_h.csv')
+        xg = np.arange(0.0, d[-1, 0] + 1e-9, 0.1)
+        itp = _interpolant('zeta_h', [xg], np.interp(xg, d[:, 0], d[:, 1]), method)
+        out = itp(_clamp(syms[0], xg[0], xg[-1]))
+    elif name == 'k_delta':
+        axes, vals = _k_delta_table()
+        itp = _interpolant('k_delta', list(axes), vals, method)
+        out = itp(
+            cs.vertcat(*[_clamp(s, a[0], a[-1]) for s, a in zip(syms[::-1], axes)])
+        )
     else:  # pragma: no cover
         raise KeyError(name)
     if name == 'c_by_t_opt':
         out = cs.fmax(out, 0.0)  # cubic spline can undershoot on the steep tails
     return cs.Function(f'traupel_{name}', syms, [out], list(names), [name])
+
+
+def _k_delta_table() -> tuple[tuple[NDArray, NDArray, NDArray], NDArray]:
+    """K_delta on a (load, x_clear, sin_out) grid: linear in load per curve, extended linearly."""
+    d = _read_csv('k_delta.csv')
+    sins = np.unique(d[:, 0])
+    xcl = np.unique(d[:, 1])
+    load = np.arange(0.5, 4.5 + 1e-9, 0.25)
+    vals = np.zeros((len(load), len(xcl), len(sins)))
+    for k, sn in enumerate(sins):
+        for j, xc in enumerate(xcl):
+            sel = (d[:, 0] == sn) & (d[:, 1] == xc)
+            lx, ky = d[sel, 2], d[sel, 3]
+            inner = np.interp(load, lx, ky)
+            lo = ky[0] + (load - lx[0]) * (ky[1] - ky[0]) / (lx[1] - lx[0])
+            hi = ky[-1] + (load - lx[-1]) * (ky[-1] - ky[-2]) / (lx[-1] - lx[-2])
+            v = np.where(load < lx[0], lo, np.where(load > lx[-1], hi, inner))
+            vals[:, j, k] = np.maximum(v, 0.5)
+    return (load, xcl, sins), vals
 
 
 def chart(name: str, **opts) -> cs.Function:
@@ -357,6 +421,13 @@ def in_domain(name: str, *args) -> bool | NDArray:
         'chi_m': lambda m, v: (m >= 0.6) & (m <= 1.6) & (v >= 0) & (v <= 1),
         'f_sec': lambda d, r: (d >= 0) & (d <= 140) & (r >= 0.2) & (r <= 1.0),
         'f_z': lambda e: (e >= 0) & (e <= 50),
+        'zeta_h': lambda x: (x >= 1.0) & (x <= 9.9),
+        'k_delta': lambda sn, xc, ld: (sn >= 0.3)
+        & (sn <= 0.5)
+        & (xc >= 0.01)
+        & (xc <= 0.06)
+        & (ld >= 1.0)
+        & (ld <= 4.0),
     }
     res = checks[name](*arrs)
     return bool(res) if np.ndim(res) == 0 else res

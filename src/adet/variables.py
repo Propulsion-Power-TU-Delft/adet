@@ -113,6 +113,7 @@ class GeometricVariables(VariableEnum):
     HeightRatio = VarSpec('heightRatio', '', 1.0, scalar=True)
     AspectRatio = VarSpec('aspRatio', '', 2.0, scalar=True)
     TipClearance = VarSpec('tip_cl', 'm', 0.001)
+    AxialGap = VarSpec('ax_gap', 'm', 0.01)
     AbsRoughness = VarSpec('abs_roughness', 'm')
     NumBladesEff = VarSpec('n_bl_eff', '', 20.0, scalar=True)
     NumSplitters = VarSpec('num_splitters', '', 20.0, scalar=True)
@@ -255,6 +256,7 @@ class OtherVariables(VariableEnum):
     ZetaAnnulus = VarSpec('zeta_ans', '', 0.005)
     Zeta3D = VarSpec('zeta_3d', '', 0.02)
     ZetaFlare = VarSpec('zeta_eps', '', 0.0)
+    ZetaTip = VarSpec('zeta_tip', '', 0.0)
     ZetaTraupel = VarSpec('zeta_net', '', 0.05)
 
 
