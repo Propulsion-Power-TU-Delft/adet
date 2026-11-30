@@ -73,6 +73,7 @@ RPM = 60.0 / (2.0 * math.pi)  # rad/s to rpm
 # [s] limit of the ipopt solve from the initial guess: the bounded default stage takes
 # about 2 s (the warm start solves two stages), the limit leaves room for slow machines
 INITIAL_WALL_TIME = 30.0
+TIGHT_WALL_TIME = 3.0
 
 # Recommended limits shown as warnings
 MAX_FLARE_DEG = 30.0
@@ -549,7 +550,12 @@ class TurbineBackend:
         config: TurbineConfig | None = None,
         params: Mapping[str, float] | None = None,
         guess: Mapping[VarSpec, NDArray] | None = None,
+        tight_bounds: bool = True,
     ):
+        """``tight_bounds``: first try ipopt with tight bounds and a short time limit
+        (about twice as fast), and redo the whole initial solve (warm start included)
+        with the loose bounds if that fails: the path of ipopt is sensitive to them.
+        """
         self.config = config or TurbineConfig()
         if self.config.loss_model == 'traupel' and self.config.fluid.ideal:
             raise ValueError(
@@ -558,8 +564,20 @@ class TurbineBackend:
         # Parameter values in the units of ``PARAMS`` (also the inactive ones)
         self.params: dict[str, float] = {n: p.default for n, p in PARAMS.items()}
         self.params.update(params or {})
+        self._tight = tight_bounds
         self._guess = guess or {}
         self.converged = False
+        try:
+            self._initialize()
+        except RuntimeError as err:
+            if not tight_bounds:
+                raise
+            logger.debug(f'Initial solve with tight bounds failed ({err}), loosening')
+            self._tight = False
+            self._guess = guess or {}
+            self._initialize()
+
+    def _initialize(self):
         if (
             self.config.pitch_mode != 'fixed' or self.config.loss_model != 'simple'
         ) and not self._guess:
@@ -609,7 +627,9 @@ class TurbineBackend:
         that give the requested Zweifel coefficient (``N_opt = N Zw / Zw_target``).
         """
         pre = TurbineBackend(
-            replace(self.config, pitch_mode='fixed', loss_model='simple'), self.params
+            replace(self.config, pitch_mode='fixed', loss_model='simple'),
+            self.params,
+            tight_bounds=self._tight,
         )
         for _ in range(2):
             for tag, row in (('s', 0), ('r', 1)):
@@ -741,12 +761,24 @@ class TurbineBackend:
         self.ntw.build()
         self.x0 = system.get_guess({n3.kin.Omega: 1000.0, **self._guess}, fallback=0.8)
         self.kn = system.get_boundary_conds()
-        self.bnd = system.get_bounds(
+        loose = {
+            n0.geo.Chord.Glob: (0.0, 1e5),
+            n0.kin.V_mag.Glob: (0.0, 2e3),
+            n0.stc.Pressure.Glob: (10.0, 1e8),
+            n0.stc.Temperature.Glob: (60.0, 2500),
+        }
+        self.bnd = system.get_bounds(loose, ignore_defaults=False)
+        # Tight bounds keep ipopt away from the unphysical roots (zero pitch, blade
+        # count or meridional velocity): about twice as fast when they work, but the
+        # path of ipopt is sensitive to them, so the loose set is the fallback
+        self.bnd_tight = system.get_bounds(
             {
-                n0.geo.Chord.Glob: (0.0, 1e5),
-                n0.kin.V_mag.Glob: (0.0, 2e3),
-                n0.stc.Pressure.Glob: (10.0, 1e8),
-                n0.stc.Temperature.Glob: (60.0, 2500),
+                **loose,
+                n0.geo.Pitch.Glob: (1e-5, 10.0),
+                n0.geo.Rhub.Glob: (1e-3, 10.0),
+                n0.geo.Rtip.Glob: (1e-3, 10.0),
+                n0.geo.NumBlades.Glob: (2.0, 500.0),
+                n0.kin.V_mer.Glob: (1.0, 2e3),
             },
             ignore_defaults=False,
         )
@@ -754,6 +786,17 @@ class TurbineBackend:
         self._postproc_state = config.fluid.make_state()
 
     def _solve_initial(self):
+        if self._tight:
+            self._solve_initial_with(self.bnd_tight, TIGHT_WALL_TIME, retry=False)
+            # A reversed blade row (negative axial length) is a root of the equations
+            # that the tight bounds do not exclude
+            axial = self.sol_dict.get(n1.geo.AxialLength)
+            if axial is not None and not np.all(np.asarray(axial) > 0):
+                raise RuntimeError('Tight-bounds solution has a reversed stator')
+        else:
+            self._solve_initial_with(self.bnd, INITIAL_WALL_TIME)
+
+    def _solve_initial_with(self, bnd, wall_time: float, retry: bool = True):
         system = self.ntw.system
         # The bounds keep the iterates in the range of the fluid model: without them
         # ipopt steps into temperatures above the CoolProp limit and takes the whole
@@ -761,19 +804,17 @@ class TurbineBackend:
         try:
             rtfn = system.make_rootfinder(
                 'ipopt',
-                {'error_on_fail': True, 'ipopt.max_wall_time': INITIAL_WALL_TIME},
+                {'error_on_fail': True, 'ipopt.max_wall_time': wall_time},
             )
-            sol = solve_root_problem(
-                rtfn, self.x0, self.kn, self.bnd, suppress_output=True
-            )
+            sol = solve_root_problem(rtfn, self.x0, self.kn, bnd, suppress_output=True)
         except RuntimeError:
+            if not retry:
+                raise
             rtfn = system.make_rootfinder(
                 'ipopt',
-                {'error_on_fail': False, 'ipopt.max_wall_time': INITIAL_WALL_TIME},
+                {'error_on_fail': False, 'ipopt.max_wall_time': wall_time},
             )
-            sol = solve_root_problem(
-                rtfn, self.x0, self.kn, self.bnd, suppress_output=True
-            )
+            sol = solve_root_problem(rtfn, self.x0, self.kn, bnd, suppress_output=True)
         if not np.all(np.isfinite(sol)):
             raise RuntimeError('Ipopt returned a non-finite solution')
 
@@ -890,7 +931,12 @@ class TurbineBackend:
         'stc.Temperature',
         'stc.Density',
     )
-    _POSITIVE_ROW = ('geo.NumBlades', 'geo.Pitch', 'geo.Chord', 'geo.MerChord')
+    _POSITIVE_ROW = (
+        'geo.NumBlades',
+        'geo.Pitch',
+        'geo.Chord',
+        'geo.MerChord',
+    )
 
     def _physical(self, sol_dict: Mapping[VarSpec, NDArray]) -> bool:
         """Whether a solution is a design that can be built.
