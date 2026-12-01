@@ -656,7 +656,7 @@ class CompressorSnapshot:
     loss_breakdown: dict[str, Any]
     warnings: list[str]
     geometry: dict[str, Any]
-    light: bool = False  # only ``results`` and ``params`` are filled (dragging)
+    light: bool = False  # no loss breakdown nor warnings (dragging)
 
 
 class CompressorBackend:
@@ -1285,8 +1285,8 @@ class CompressorBackend:
     def snapshot(self, light: bool = False) -> CompressorSnapshot:
         """Everything the GUI shows, as plain data (call it in the solver thread).
 
-        ``light`` gives only the results (coarser polytropic efficiency), for the
-        real-time feedback while a point is dragged.
+        ``light`` skips the loss breakdown and warnings and uses a coarser polytropic
+        efficiency, for the real-time feedback while a point is dragged.
         """
         self.light = light
         try:
@@ -1299,10 +1299,10 @@ class CompressorBackend:
                 config=self.config,
                 params=dict(self._params_ok),
                 results=res,
-                stations=[],
+                stations=[self.station(k) for k in range(4)],
                 loss_breakdown={},
                 warnings=[],
-                geometry={},
+                geometry=self.geometry(),
                 light=True,
             )
         return CompressorSnapshot(

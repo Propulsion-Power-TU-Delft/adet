@@ -52,7 +52,21 @@ logger = logging.getLogger(__name__)
 
 # The inlet conditions come from the inlet panel, not from the parameter panel
 INLET_PARAMS = ('pt_in', 'tt_in')
-DEFAULT_INLET = (244e3, 273.15)  # total pressure [Pa] and temperature [K] of slide 53
+# Starting design of the GUI: air, scaled from the NASA HECC compressor (4.3 kg/s,
+# 101.35 kPa, 288.16 K, 15 + 15 blades); the Casey slide 53 case is the library default
+DEFAULT_INLET = (101353.0, 288.16)  # total pressure [Pa] and temperature [K]
+GUI_FLUID = FluidChoice(
+    ideal=False, name='Air', backend='HEOS', gamma=1.4, gas_constant=287.0
+)
+GUI_DEFAULTS: dict[str, float] = {
+    'mass_flow': 4.3,
+    'beta_tt': 4.0,
+    'phi_t1': 0.05,
+    'psi': 0.65,
+    'n_blades': 15.0,
+    'n_splitters': 15.0,
+    'tip_clearance': 3e-4,
+}
 # Build options of the network shown as choices: name, label, choices, tooltip
 MODEL_CHOICES: dict[str, tuple[str, tuple[str, ...], str]] = {
     'loss_model': (
@@ -97,7 +111,7 @@ def build_param_specs(
                 min=par.low,
                 max=par.high,
                 step=par.step,
-                default=par.default,
+                default=GUI_DEFAULTS.get(par.name, par.default),
                 tooltip=par.tooltip,
                 decimals=par.decimals,
                 scale=par.display_scale,
@@ -561,8 +575,10 @@ class CompressorWindow(DesignWindow):
         self.results_table.set_values(
             {k: v for k, v in res.items() if k in self.results_table.specs}
         )
-        if snap.light:  # cheap feedback only; the full update comes on release
+        if snap.light:  # cheap feedback; losses and map follow on release
             self.chart.set_design(self.chart.phi, self.chart.beta, res['eta_p'])
+            self.triangles.update_stations(snap)
+            self.meridional.draw_snapshot(snap)
             return snap.warnings
         self.chart.set_map(res['psi'], snap.params['k_shape'], res['gamma'])
         self.chart.set_design(snap.params['phi_t1'], res['beta_tt'], res['eta_p'])
@@ -584,7 +600,10 @@ class CompressorWindow(DesignWindow):
 def make_backend() -> CompressorBackend:
     """Build and solve the default stage (slow, run under the splash)."""
     pt_in, tt_in = DEFAULT_INLET
-    return CompressorBackend(params={'pt_in': pt_in, 'tt_in': tt_in})
+    return CompressorBackend(
+        CompressorConfig(fluid=GUI_FLUID),
+        params={**GUI_DEFAULTS, 'pt_in': pt_in, 'tt_in': tt_in},
+    )
 
 
 def make_window(backend: CompressorBackend) -> CompressorWindow:
