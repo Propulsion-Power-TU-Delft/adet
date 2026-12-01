@@ -949,6 +949,9 @@ class StatusBanner(QLabel):
         self._timer.timeout.connect(self._animate)
         self.set_state('idle', 'Ready')
 
+    def minimumSizeHint(self) -> QSize:
+        return QSize(100, 32)  # long messages are clipped, never widen the window
+
     def set_state(self, state: str, text: str = ''):
         if state not in self.STYLES:
             raise ValueError(f'unknown state {state!r}')
