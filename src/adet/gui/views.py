@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QScrollArea,
     QScrollBar,
     QSplitter,
@@ -961,6 +962,10 @@ class VelocityTriangleView(QWidget):
         # Velocities on screen (v_tan, v_mer, U)
         self._shown: tuple[float, float, float] | None = None
         self._readout = QLabel('')
+        # Text length must never set the minimum width of the view
+        self._readout.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         # Not in the layout: the owner places the title above the angle switch

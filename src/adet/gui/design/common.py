@@ -621,8 +621,14 @@ class MplCanvas(FigureCanvasQTAgg):
         self.ax: Axes = self.axes[0]
         for ax in self.axes:
             style_axes(ax)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumSize(QSize(200, 160))
+
+    def sizeHint(self) -> QSize:
+        return QSize(400, 300)  # independent of the figure size
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(200, 160)
 
     def clear_axes(self):
         """Clear every axes and restyle them (call before replotting from scratch)."""
@@ -807,6 +813,9 @@ class ResultsTable(QTableWidget):
         for name in names:
             self._refresh(name)
 
+    def minimumSizeHint(self) -> QSize:
+        return QSize(100, 40)  # never force the window or splitters larger
+
     def sizeHint(self) -> QSize:
         rows = self.rowCount()
         height = sum(self.rowHeight(i) for i in range(rows)) + 4
@@ -928,8 +937,11 @@ class StatusBanner(QLabel):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.state = 'idle'
-        self.setWordWrap(True)
-        self.setMinimumHeight(28)
+        # Fixed one-line box: wrapping text would change the height (and so the layout)
+        # every time the message changes.
+        self.setWordWrap(False)
+        self.setFixedHeight(32)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._dots = 0
         self._base = ''
         self._timer = QTimer(self)
@@ -948,6 +960,7 @@ class StatusBanner(QLabel):
         )
         self._base = text
         self._dots = 0
+        self.setToolTip(text)
         super().setText(text)
         if state == 'solving':
             self._timer.start()
