@@ -1083,9 +1083,9 @@ class TurbineBackend:
     def station(self, k: int) -> dict[str, float]:
         """Values of node ``k`` (0..3) used for the plots (SI, rad)."""
         node, get = NODES[k], self.get_value
-        # The solver may turn the rotor either way: show the lecture's convention,
-        # with the blades moving in the positive tangential direction
-        sign = -1.0 if get(n3.kin.Omega) < 0 else 1.0
+        # The solver may turn the rotor either way (mirror root): show the lecture's
+        # convention, with the blades moving in the positive tangential direction
+        sign = self._rotation_sign()
         v_tan, v_mer, speed = (
             sign * get(node.kin.V_tan),
             get(node.kin.V_mer),
@@ -1269,9 +1269,13 @@ class TurbineBackend:
         return out
 
     # === Geometry for the plots
+    def _rotation_sign(self) -> float:
+        return -1.0 if self.get_value(n3.kin.Omega) < 0 else 1.0
+
     def geometry(self) -> dict[str, Any]:
-        """Meridional and cascade data of the two rows."""
+        """Meridional and cascade data of the two rows (same sign convention as ``station``)."""
         get = self.get_value
+        sign = self._rotation_sign()
         rows = []
         offset = 0.0
         for k_in, k_out in ((0, 1), (2, 3)):
@@ -1285,16 +1289,16 @@ class TurbineBackend:
                     'mer_angle_in': get(a.geo.MeridionalAngle),
                     'mer_angle_out': get(b.geo.MeridionalAngle),
                     'mer_chord': get(b.geo.MerChord),
-                    'axial_length': get(b.geo.AxialLength),
-                    'metal_in': get(a.geo.MetalAngle),
-                    'metal_out': get(b.geo.MetalAngle),
+                    'axial_length': abs(get(b.geo.AxialLength)),
+                    'metal_in': sign * get(a.geo.MetalAngle),
+                    'metal_out': sign * get(b.geo.MetalAngle),
                     'pitch': get(b.geo.Pitch),
                     'r_mid': get(b.geo.Rmid),
                     'axial_offset': offset,
                     'te_thick': get(b.geo.BldThick),
                 }
             )
-            offset += get(b.geo.AxialLength)
+            offset += abs(get(b.geo.AxialLength))
         return {'rows': rows}
 
     def snapshot(self) -> TurbineSnapshot:
