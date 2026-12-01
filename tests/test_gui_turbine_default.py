@@ -55,3 +55,13 @@ def test_hot_inlet_converges_from_isentropic_start():
     be = TurbineBackend(TurbineConfig(), {'tt0': 1100.0})
     assert be.converged
     assert 0.85 < be.results()['eta_tt'] < 0.95
+
+
+def test_loss_mechanisms_sum_to_row_entropy_rise(default):
+    """The plotted entropy generations account for the whole row entropy rise."""
+    breakdown = default.loss_breakdown()
+    for row in ('stator', 'rotor'):
+        mech = breakdown[row]['mechanisms']
+        assert mech
+        assert 'other' not in mech
+        assert sum(mech.values()) == pytest.approx(breakdown[row]['ds'], rel=1e-6)

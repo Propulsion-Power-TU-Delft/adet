@@ -1234,6 +1234,7 @@ class TurbineBackend:
         ('incidence', 'Ds_incidence'),
         ('secondary', 'Ds_secondary'),
         ('endwall', 'Ds_endwall'),
+        ('flare', 'Ds_flare'),
         ('leakage', 'Ds_leakage'),
     )
 
@@ -1244,8 +1245,9 @@ class TurbineBackend:
         holds ``ds`` (static entropy rise, J/kg/K), ``share`` (of the stage entropy
         rise), ``eta_loss`` (its part of ``1 - eta_tt``) and ``mechanisms``: the
         entropy rise of each mechanism the loss model exposes in ``n.loss`` (empty
-        for the placeholder loss, where only ``zeta`` is known; the remainder is
-        ``other``).
+        for the placeholder loss, where only ``zeta`` is known). The Traupel
+        closure distributes the whole entropy rise over these terms, so they sum to
+        ``ds``; no remainder is shown.
         """
         get = self.get_value
         ds_row = {
@@ -1261,9 +1263,6 @@ class TurbineBackend:
                 spec = getattr(node.loss, attr)
                 if self._has(spec):
                     mechanisms[label] = get(spec)
-            known = sum(mechanisms.values())
-            if mechanisms and abs(ds_row[row] - known) > 1e-3 * abs(ds_row[row]) + 1e-9:
-                mechanisms['other'] = ds_row[row] - known
             out[row] = {
                 'ds': ds_row[row],
                 'share': ds_row[row] / total,
