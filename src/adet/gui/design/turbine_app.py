@@ -9,11 +9,14 @@ channel with the camber lines, the loss breakdown and a table of results and war
 Run with ``uv run run_design_gui.py turbine`` or ``python -m adet.gui.design.turbine_app``.
 """
 
+import hashlib
 import logging
 import math
+import os
 import sys
 import threading
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -94,8 +97,9 @@ MODEL_CHOICES: dict[str, tuple[str, tuple[str, ...], str]] = {
 # Smith chart range, the one of the chart of lecture 5
 SMITH_PHI = (0.2, 1.4)
 SMITH_PSI = (0.4, 3.4)
-MAP_PHI = np.linspace(0.3, 1.2, 10)
-MAP_PSI = np.linspace(0.6, 3.0, 9)
+# The efficiency map spans the whole Smith chart so that it fills the initial view
+MAP_PHI = np.linspace(*SMITH_PHI, 13)
+MAP_PSI = np.linspace(*SMITH_PSI, 13)
 MAP_IDLE_MS = 1500  # idle time before the efficiency map is recomputed
 STATION_TITLES = (
     'Stage inlet (0), rotor-frame U',
@@ -197,6 +201,32 @@ def results_specs() -> list[ResultSpec]:
 
 
 # === Views
+def _map_cache_file(key: tuple) -> Path:
+    """Disk-cache file of the efficiency map of a design (everything but phi, psi)."""
+    base = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache'))
+    digest = hashlib.sha1(
+        repr((key, MAP_PHI.tolist(), MAP_PSI.tolist())).encode()
+    ).hexdigest()[:16]
+    return base / 'adet' / f'turbine_map_{digest}.npz'
+
+
+def load_cached_map(key: tuple):
+    try:
+        with np.load(_map_cache_file(key)) as data:
+            return data['phi'], data['psi'], data['eta']
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def save_cached_map(key: tuple, phis, psis, eta) -> None:
+    file = _map_cache_file(key)
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(file, phi=phis, psi=psis, eta=eta)
+    except OSError:
+        pass
+
+
 class SmithChart(MplCanvas):
     """Work coefficient against flow coefficient with the design point.
 
@@ -259,6 +289,7 @@ class SmithChart(MplCanvas):
             fontsize=9,
             zorder=11,
         )
+        self._label.set_in_layout(False)
         self._status = self.ax.text(
             0.99,
             0.01,
@@ -269,6 +300,9 @@ class SmithChart(MplCanvas):
             fontsize=8,
             color=COLORS['dim'],
         )
+        self._status.set_in_layout(False)
+        self._point.set_in_layout(False)
+        self.ax.set_autoscale_on(False)
         self.mpl_connect('button_press_event', self._on_press)
         self.mpl_connect('motion_notify_event', self._on_motion)
         self.mpl_connect('button_release_event', self._on_release)
@@ -689,6 +723,7 @@ class TurbineWindow(DesignWindow):
             )
             if not self._cancel_map.is_set():
                 result['map'] = (MAP_PHI, MAP_PSI, eta)
+                save_cached_map(result['key'], MAP_PHI, MAP_PSI, eta)
             # The sweep leaves the design point as it was
             snap = backend.snapshot()
             result['snapshot'] = snap
@@ -721,6 +756,10 @@ class TurbineWindow(DesignWindow):
         self._show_losses(snap)
 
         self.smith.set_design(res['phi'], res['psi'], res['reaction'], res['eta_tt'])
+        if result.get('map') is None and self._map_key != self._last_key:
+            cached = load_cached_map(self._last_key)
+            if cached is not None:
+                result = {**result, 'map': cached}
         if result.get('map') is not None:
             phis, psis, eta = result['map']
             self._map_key = result['key']
