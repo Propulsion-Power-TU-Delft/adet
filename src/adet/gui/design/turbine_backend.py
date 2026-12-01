@@ -767,6 +767,10 @@ class TurbineBackend:
             n0.kin.V_mag.Glob: (0.0, 2e3),
             n0.stc.Pressure.Glob: (10.0, 1e8),
             n0.stc.Temperature.Glob: (60.0, 2500),
+            n0.stc.Density.Glob: (1e-3, 1e4),
+            n0.stc.SpeedSound.Glob: (10.0, 5e3),
+            n0.tot.Pressure.Glob: (10.0, 1e8),
+            n0.tot.Temperature.Glob: (60.0, 2500),
         }
         self.bnd = system.get_bounds(loose, ignore_defaults=False)
         # Tight bounds keep ipopt away from the unphysical roots (zero pitch, blade
@@ -1083,13 +1087,12 @@ class TurbineBackend:
     def station(self, k: int) -> dict[str, float]:
         """Values of node ``k`` (0..3) used for the plots (SI, rad)."""
         node, get = NODES[k], self.get_value
-        # The solver may turn the rotor either way (mirror root): show the lecture's
-        # convention, with the blades moving in the positive tangential direction
-        sign = self._rotation_sign()
+        # Raw solution: a rotor turning the other way (negative Omega) simply gives
+        # the mirrored triangles and camber lines
         v_tan, v_mer, speed = (
-            sign * get(node.kin.V_tan),
+            get(node.kin.V_tan),
             get(node.kin.V_mer),
-            sign * get(node.kin.BladeSpeed),
+            get(node.kin.BladeSpeed),
         )
         data = {
             'V_tan': v_tan,
@@ -1162,6 +1165,7 @@ class TurbineBackend:
             'pr_tt': s[0]['pt'] / s[3]['pt'],
             'pr_ts': s[0]['pt'] / s[3]['p'],
             'omega': abs(omega),
+            'rotation': -1.0 if omega < 0 else 1.0,  # direction of the rotor
             'rpm': abs(omega) * RPM,
             'u_mid': s[3]['U'],
             'r_mid': s[0]['r_mid'],
@@ -1269,13 +1273,9 @@ class TurbineBackend:
         return out
 
     # === Geometry for the plots
-    def _rotation_sign(self) -> float:
-        return -1.0 if self.get_value(n3.kin.Omega) < 0 else 1.0
-
     def geometry(self) -> dict[str, Any]:
-        """Meridional and cascade data of the two rows (same sign convention as ``station``)."""
+        """Meridional and cascade data of the two rows (raw signs)."""
         get = self.get_value
-        sign = self._rotation_sign()
         rows = []
         offset = 0.0
         for k_in, k_out in ((0, 1), (2, 3)):
@@ -1290,8 +1290,8 @@ class TurbineBackend:
                     'mer_angle_out': get(b.geo.MeridionalAngle),
                     'mer_chord': get(b.geo.MerChord),
                     'axial_length': abs(get(b.geo.AxialLength)),
-                    'metal_in': sign * get(a.geo.MetalAngle),
-                    'metal_out': sign * get(b.geo.MetalAngle),
+                    'metal_in': get(a.geo.MetalAngle),
+                    'metal_out': get(b.geo.MetalAngle),
                     'pitch': get(b.geo.Pitch),
                     'r_mid': get(b.geo.Rmid),
                     'axial_offset': offset,

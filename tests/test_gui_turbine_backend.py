@@ -54,14 +54,16 @@ def test_smith_lines():
 def test_stage_angles_match_solution(backend):
     res = backend.results()
     angles = stage_angles(res['phi'], res['psi'], res['reaction'])
+    # A rotor turning the other way (mirror root) has all the angles reversed
+    sign = res['rotation']
     assert math.degrees(angles['alpha_stator_exit']) == pytest.approx(
-        res['alpha1_deg'], abs=1e-4
+        sign * res['alpha1_deg'], abs=1e-4
     )
     assert math.degrees(angles['beta_rotor_exit']) == pytest.approx(
-        res['beta3_deg'], abs=1e-4
+        sign * res['beta3_deg'], abs=1e-4
     )
     assert math.degrees(angles['beta_rotor_inlet']) == pytest.approx(
-        res['beta2_in_deg'], abs=1e-4
+        sign * res['beta2_in_deg'], abs=1e-4
     )
 
 
@@ -118,7 +120,9 @@ def test_set_param_and_newton(fresh):
     assert res['phi'] == pytest.approx(0.8)
     assert res['psi'] == pytest.approx(2.2)
     angles = stage_angles(0.8, 2.2, 0.5)
-    assert res['alpha1_deg'] == pytest.approx(math.degrees(angles['alpha_stator_exit']))
+    assert res['rotation'] * res['alpha1_deg'] == pytest.approx(
+        math.degrees(angles['alpha_stator_exit'])
+    )
     # Lecture: efficiency drops as flow and loading coefficients rise
     assert res['eta_tt'] < base['eta_tt']
 
@@ -280,7 +284,7 @@ def test_window_param_change_and_point_drag(window):
 def test_window_triangle_drag_changes_duty(window):
     reaction = window.params.value('reaction')
     # Making the stator exit flow less turned lowers alpha1 and raises the reaction
-    window._on_alpha1_dragged(math.radians(60.0))
+    window._on_alpha1_dragged(math.radians(60.0) * window._rotation())
     assert window.params.value('reaction') > reaction
     assert window.worker.wait_idle(60000)
     window.params.set_values({'reaction': 0.5})

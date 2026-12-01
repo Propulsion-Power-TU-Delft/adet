@@ -629,14 +629,21 @@ class TurbineWindow(DesignWindow):
         self._map_timer.stop()
         super().request_solve()
 
+    def _rotation(self) -> float:
+        """-1 when the solution has the rotor turning the negative way (mirror)."""
+        snap = self._last_snapshot
+        return snap.results.get('rotation', 1.0) if snap is not None else 1.0
+
     def _on_alpha1_dragged(self, angle: float):
         """Stator exit angle ``alpha1`` -> reaction, ``R = psi/2 - phi tan(a1) + 1``."""
         phi, psi = self.params.value('phi'), self.params.value('psi')
+        angle *= self._rotation()
         self.set_params({'reaction': psi / 2 - phi * math.tan(angle) + 1})
 
     def _on_beta3_dragged(self, angle: float):
         """Rotor exit angle ``beta3`` -> work, ``psi = -2 (R + phi tan(b3))``."""
         phi, reaction = self.params.value('phi'), self.params.value('reaction')
+        angle *= self._rotation()
         self.set_params({'psi': -2 * (reaction + phi * math.tan(angle))})
 
     def _on_point_moved(self, phi: float, psi: float):
