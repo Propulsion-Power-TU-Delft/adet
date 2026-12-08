@@ -24,7 +24,11 @@ from adet.equations.definitions import (
     EffectiveBladeNumber,
     IsentropicProperties,
 )
-from adet.equations.geometrical import HydraulicQuantities, MinimalCamberLine
+from adet.equations.geometrical import (
+    HydraulicQuantities,
+    MinimalCamberLine,
+    AnnularThroat,
+)
 from adet.equations.nondimensional import (
     TotalTotalPressureRatio,
 )
@@ -68,7 +72,7 @@ setup_mpl(
 NUM_SPAN = 1
 ENABLE_LOSSES = True
 RUN_MULTI = True
-RUN_SPEEDLINES = True
+RUN_SPEEDLINES = False
 SPDL_PTS = 50  # Number of speedline points
 RUN_PLOTS = True  # plotting section
 SHOW_PLOTS = True  # non-interactive testing
@@ -218,7 +222,7 @@ throat_area = (
     / NUM_SPAN
     * np.sum(2 * np.pi * rad_distr / NUM_BLADES * np.cos(angle_distr) - thick_distr)
 )
-throat_area = 0.0196555
+# throat_area = 0.0196555
 
 if NUM_SPAN == 1:
     angle_distr = np.array(np.radians([-44]))
@@ -256,7 +260,7 @@ impeller = BladeRow(
         n0.geo.Rhub: R_HUB,
         n0.geo.Rtip: R_TIP,
         n0.geo.MeridionalAngle: Quantity(0, 'deg'),
-        n0.geo.ThroatArea: throat_area,
+        # n0.geo.ThroatArea: throat_area,
         # - Blade
         n0.geo.MetalAngle: angle_distr[NUM_SPAN // 2],
         n0.geo.MetalAngleHub: METAL_ANGLE[0],
@@ -295,8 +299,9 @@ impeller = BladeRow(
         # *** Enthalpy based Losses
         IsentropicProperties(): (0, 1),
         # *** Blockage (optional)
-        LeadingEdgeThroat(): 0,
+        # LeadingEdgeThroat(): 0,
         ChokingArea(): 0,
+        AnnularThroat(): 0,
         # Definitions
         # WorkCoefficient(): (0, 1),
         **EQS_ISENTROPIC,
