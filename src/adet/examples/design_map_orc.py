@@ -155,7 +155,7 @@ def compute_design_map(
 # ================================================
 
 # This counts the number of updates in an attribute
-abs_state = DebugAbstractState('REFPROP', 'MM')
+abs_state = DebugAbstractState('HEOS', 'MM')
 abs_state.debug_print = False
 
 
@@ -167,7 +167,7 @@ DUTY_COEFFS = {
     n1.ndim.DegreeOfReactionTS: round(float(REACT_DEGREE), 1),
 }
 
-PHI_SPAN = np.linspace(0.4, 1.5, MAP_POINTS)
+PHI_SPAN = np.linspace(0.5, 1.5, MAP_POINTS)
 PSI_SPAN = np.linspace(2.0, 10.0, MAP_POINTS)
 
 INLET_PRESSURE = 1.3 * abs_state.p_critical()

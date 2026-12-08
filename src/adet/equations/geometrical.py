@@ -545,3 +545,20 @@ class HydraulicQuantities(EquationBase):
         r2 = hyd_diam1 - hyd_D
 
         return r1, r2
+
+
+class AnnularThroat(EquationBase):
+    def residual(
+        self,
+        r_hub: n0.geo.Rhub.Hint,
+        r_tip: n0.geo.Rtip.Hint,
+        th_le: n0.geo.BldThick.Hint,
+        n_bl: n0.geo.NumBlades.Hint,
+        height: n0.geo.Height.Hint,
+        area_th: n0.geo.ThroatArea.Hint,
+        beta_g: n0.geo.MetalAngle.Hint,
+    ):
+        tot_area = np.pi * (r_tip**2 - r_hub**2) * np.cos(beta_g)
+        blockage = th_le * height * n_bl
+
+        return area_th - (tot_area - blockage)

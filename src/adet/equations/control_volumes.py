@@ -199,12 +199,12 @@ class SimpleThroat(EquationBase):
 
         a_th, rho_th, s_th, h_th = self.eos(p_th, T_th)
         w_th = mach_th * a_th
-        r0 = mf_th - rho_th * w_th * A_th  # Throat massflow
 
         roth0 = htr0 - U0**2 / 2
         roth_th = h_th + w_th**2 / 2 - U_th**2 / 2
 
         # Main residuals
+        r0 = mf_th - rho_th * w_th * A_th  # Throat massflow (extra)
         r1 = mf0 - mf_th
         r2 = s0 - s_th
         r3 = roth0 - roth_th
