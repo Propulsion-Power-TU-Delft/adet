@@ -1,0 +1,93 @@
+[General_Settings]
+output_dir =               EckardtO
+run_type =                 validation
+verbosity =                1
+export_results =           N
+
+[Fluid_Properties]
+fluid =                    Air
+EoS =                      REFPROP
+exp =                      1
+pseudo_fluid =             N
+n_seg =                    0
+d_seg =                    0
+epsilon_k =                0
+dipole_moment =            0
+
+[Operating_Conditions]
+Pt0 =                      101325
+Tt0 =                      288.15
+rpm_design =               18000
+rpm_vec =                  10000   12000   14000   16000   18000
+m_design =                 7.16
+m_choke_vec =              8.0   8.3   8.9   9.1   9.2
+
+[Geometry]
+R0_hub =                   0.045
+R0_shroud =                0.14
+R1 =                       0.2
+R2 =                       0.2
+R3 =                       0.338
+R_pinch =                  0.338
+R_shaft =                  0.0
+Rc_vol =                   0.0
+H1 =                       0.0267
+H_pinch =                  0.01362
+Lax =                      0.13
+Nbl_imp =                  20
+Nsplit =                   0
+Nbl_diff =                 0
+beta0_hub_blade =          -33
+beta0_mid_blade =          -50
+beta0_shroud_blade =       -63
+beta1_blade =              0
+alpha2_blade =             0
+alpha3_blade =             0
+wedge_angle =              0
+tip_clearance_in =         0.000372
+tip_clearance_out =        0.000372
+flag_clearance =           absolute
+bf_clearance =             0.000372
+roughness =                0.00001
+flag_roughness =           absolute
+t_le_min_imp =             0.0025
+t_le_max_imp =             0.0025
+t_te_min_imp =             0.00125
+t_te_max_imp =             0.00125
+t_le_min_diff =            0.0
+t_le_max_diff =            0.0
+t_te_min_diff =            0.0
+t_te_max_diff =            0.0
+t_wall =                   0.0
+t_bf =                     0.0
+rho_impeller =             0.0
+rho_casing =               0.0
+
+[Advanced_Settings]
+slip_model =               backstrom
+impeller_incidence_model = galvas
+diffuser_incidence_model = galvas
+shock_model =              denton
+loading_model =            coppage
+impeller_friction_model =  vdb
+diffuser_friction_model =  romei
+mixing_model =             johnston
+clearance_model =          brasz
+disk_model =               daily
+recirculation_model =      oh
+leakage_model =            aungier
+vaneless_diffuser_model =  stanitz
+volute_shape =             circular
+F0 =                       4.5
+work_loss_coeff =          0.2
+Cf_imp =                   0.0
+k_diff =                   0.008
+out_station =              2
+
+[Twin-Stage_Settings]
+bearings_cooling =         N
+motor_cooling =            N
+flow_injection =           N
+m_bearings =               0.0
+m_injection =              0.0
+Q_bearings =               0.0
