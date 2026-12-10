@@ -17,7 +17,6 @@ from adet.deviation import BackstromSlip, ZeroDeviation
 from adet.equations.base_equation import EquationConfig, LossApplier
 from adet.equations.control_volumes import (
     ChokingArea,
-    LeadingEdgeThroat,
     OptimalIncidence,
 )
 from adet.equations.definitions import (
@@ -25,9 +24,9 @@ from adet.equations.definitions import (
     IsentropicProperties,
 )
 from adet.equations.geometrical import (
+    AnnularThroat,
     HydraulicQuantities,
     MinimalCamberLine,
-    AnnularThroat,
 )
 from adet.equations.nondimensional import (
     TotalTotalPressureRatio,
@@ -47,7 +46,7 @@ from adet.losses.compressors.centrifugal import (
 )
 from adet.losses.shared import DiskFricDailyNece
 from adet.solution import solve_root_problem
-from adet.tools.coolprop_utils import DebugAbstractState
+from adet.tools.data import HECC_DESIGN_RPM, hecc_speedline_data
 from adet.tools.interpolation import resample_linear
 from adet.tools.loggers import setup_logger
 from adet.tools.plotting import setup_mpl
@@ -70,9 +69,10 @@ setup_mpl(
 )
 
 NUM_SPAN = 1
+CP_AIR = 1.4 * 287 / 0.4  # J / kg / K, of the ideal gas below
 ENABLE_LOSSES = True
 RUN_MULTI = True
-RUN_SPEEDLINES = False
+RUN_SPEEDLINES = True
 SPDL_PTS = 50  # Number of speedline points
 RUN_PLOTS = True  # plotting section
 SHOW_PLOTS = True  # non-interactive testing
@@ -90,10 +90,10 @@ BOUNDS = {
 thrm = ThermoVariables()
 
 ideal_state = IdealGasState(1.4, 287, 2e-5)
-real_state = DebugAbstractState('HEOS', 'Air')
+# real_state = DebugAbstractState('HEOS', 'Air')
 
 fluid_settings = FluidSettings(
-    fluid_state=real_state,
+    fluid_state=ideal_state,
     update_variables=(
         thrm.Pressure,
         thrm.Temperature,
@@ -136,11 +136,10 @@ class LossPicker(LossApplier):
             + dht_loading1
             + dht_choking1
             + dht_clearance1
-            + dht_recirc1
-            + dht_disk1
             # + dht_lost1
         )
-        dht_ext = 0.0  # + dht_disk1  # + dht_leakage1
+        # Parasitic work: adds to the work input, not to the entropy rise
+        dht_ext = dht_disk1 + dht_recirc1  # + dht_leakage1
 
         tot_hmass_is1 = self.eos(pt1, s0)
 
@@ -181,7 +180,6 @@ EQS_WITH_LOSSES = {
     # ClearanceBrasz(): (0, 1),
     # RecirculationOh(): (0, 1),
     # LeakageAungier(): (0, 1),
-    # LeakageLostWork(): (0, 1),
 }
 
 # *** Speedline definitions
@@ -190,13 +188,37 @@ R_TIP = 0.1076833
 NUM_BLADES = 15
 height = R_TIP - R_HUB
 
-# *** NEW SPEEDLINES
-SPEEDS = [16048, 18141, 19216, 20272]
-MASS_CHOKES = [5.21816102, 5.35550058, 5.433622, 5.5155405]
-MIN_MASS = [2.5, 3.18, 3.62, 3.87]
+# *** Experimental speedlines, all in corrected values
+PERC_SPEEDS = [0.75, 0.85, 0.9, 0.95, 1.0]
+MASS_OFFSET = 0.05  # Widening of the experimental mass flow range
+SPEEDS = [perc * HECC_DESIGN_RPM for perc in PERC_SPEEDS]
+# Model input of the wake fraction, one per speed. The 100% value is an estimate,
+# scaled from the 95% line (choke / highest experimental mass flow)
+MASS_CHOKES = [5.21816102, 5.35550058, 5.433622, 5.5155405, 5.85]
 
-mass_limits = [(ms, 0.999 * mc) for ms, mc in zip(MIN_MASS, MASS_CHOKES)]
-SPEED_LINES = dict(zip(SPEEDS, mass_limits))
+EXP_DATA = {}
+for perc in PERC_SPEEDS:
+    data = hecc_speedline_data(perc).sort_values('MDOTC')
+    EXP_DATA[perc] = {
+        'massflows': Quantity(data['MDOTC'].to_numpy(), 'lb/s').to('kg/s').magnitude,
+        # Station 30: closest to the impeller outlet
+        'pratios': data['TPR30'].to_numpy(),
+        # Total temperature rise ratio, (Tt30 - Tt0) / Tt0
+        'ttratios': data['TTR30'].to_numpy(),
+    }
+
+SPEED_LINES = {
+    rpm: (
+        (1 - MASS_OFFSET) * exp['massflows'].min(),
+        (1 + MASS_OFFSET) * exp['massflows'].max(),
+    )
+    for rpm, exp in zip(SPEEDS, EXP_DATA.values())
+}
+
+# Design point: first point of the design speedline
+DESIGN_MASSFLOW = (
+    Quantity(hecc_speedline_data(1.0)['MDOTC'].iloc[0], 'lb/s').to('kg/s').magnitude
+)
 
 # *** Metal angle definition
 METAL_ANGLE = np.array(np.radians([-33, -44, -56]))
@@ -231,10 +253,10 @@ if NUM_SPAN == 1:
 # +++ Inlet
 inlet = Inlet(
     boundary_conditions={
-        n0.tot.Pressure: 101352.9,
-        n0.tot.Temperature: 288.16,
+        n0.tot.Pressure: Quantity(14.696, 'psi'),
+        n0.tot.Temperature: Quantity(518.67, 'degR'),
         n0.kin.FlowAngleAbs: Quantity(0.0, 'rad'),
-        n0.oth.TotMassFlow: 4.3,
+        n0.oth.TotMassFlow: DESIGN_MASSFLOW,
         # n0.kin.MachThroat: 1.0,
     }
 )
@@ -284,14 +306,14 @@ impeller = BladeRow(
         n1.geo.AbsRoughness: Quantity(1.524, 'micron'),
         n1.oth.SlipFactCoeff: 5,
         # n1.oth.WorkLossCoeff: 0.3,
-        n1.oth.BlLoadingCoeff: 0.9,
+        n1.oth.BlLoadingCoeff: 1.3,
         n1.oth.RecircDiffCoeff: 0.6,
         n1.oth.MinWakeFrac: 0.4,
         n1.oth.MaxWakeFrac: 0.4,
         n1.oth.WakeFracThres: 0.75,  # Start of the wake fraction ramp / choke
         n1.oth.MixDepthRatio: 1.0,  # Diffuser inlet depth / impeller tip depth
         n1.oth.WakeFrac: 0.3,
-        n1.oth.ChokeMassflow: MASS_CHOKES[0],
+        n1.oth.ChokeMassflow: MASS_CHOKES[-1],
     },
     extra_equations={
         MinimalCamberLine(): (0, 1),
@@ -552,11 +574,11 @@ if RUN_MULTI:
             n1.loss.Dht_clearance,
             n1.loss.Dht_mixing,
             n1.loss.Dht_loading,
+            n1.loss.Dht_choking,
             # Ext
             n1.loss.Dht_disk,
             n1.loss.Dht_recirculation,
             n1.loss.Dht_leakage,
-            n1.loss.Dht_choking,
         ]
         loss_indices = {}
         loss_scales = {}
@@ -578,7 +600,6 @@ if RUN_MULTI:
         kn = ntw_hecc.system.get_boundary_conds()
         for idx, (omega, massflows) in enumerate(speed_lines.items()):
             pratios = []
-            etas = []
             ttratio = []
             losses_dict = {name: [] for name in loss_indices.keys()}
             converged_count = 0
@@ -616,8 +637,18 @@ if RUN_MULTI:
 
                     pr = np.average(sol_dict[n1.ndim.PRatioTT])
                     eta = np.average(sol_dict[n1.ndim.EtaTT])
+                    # The node temperature only holds the Euler work: the rakes
+                    # also see the parasitic work (ideal gas)
+                    dht_ext = (
+                        sol_dict[n1.loss.Dht_disk]
+                        + sol_dict[n1.loss.Dht_recirculation]
+                    )
                     ttr = np.average(
-                        (sol_dict[n1.tot.Temperature] - sol_dict[n0.tot.Temperature])
+                        (
+                            sol_dict[n1.tot.Temperature]
+                            + dht_ext / CP_AIR
+                            - sol_dict[n0.tot.Temperature]
+                        )
                         / sol_dict[n0.tot.Temperature]
                     )
 
@@ -625,7 +656,6 @@ if RUN_MULTI:
                         raise RuntimeError  # Discard fake solutions
 
                     pratios.append(pr)
-                    etas.append(eta)
                     ttratio.append(ttr)
 
                     # Store converged solution
@@ -652,7 +682,6 @@ if RUN_MULTI:
                         f'omega={omega * 60 / (2 * np.pi):.0f} RPM'
                     )
                     pratios.append(np.nan)
-                    etas.append(np.nan)
                     ttratio.append(np.nan)
                     for loss_name in loss_indices.keys():
                         losses_dict[loss_name].append(np.nan)
@@ -679,9 +708,6 @@ if RUN_MULTI:
             converged_pr = [
                 float(pr) for pr, conv in zip(pratios, converged_mask) if conv
             ]
-            converged_eta = [
-                float(eta) for eta, conv in zip(etas, converged_mask) if conv
-            ]
             converged_ttr = [
                 float(ttr) for ttr, conv in zip(ttratio, converged_mask) if conv
             ]
@@ -689,12 +715,10 @@ if RUN_MULTI:
             computed_speedline_data[f'{rpm:.0f}'] = {
                 'massflows': converged_mf,
                 'pratios': converged_pr,
-                'etas': converged_eta,
                 'ttratio': converged_ttr,
             }
 
-            massflows_lbs = massflows * 2.2
-            axs[0].plot(
+            (line_pr,) = axs[0].plot(
                 massflows,
                 pratios,
                 label=f'{rpm:.2f}',
@@ -702,18 +726,35 @@ if RUN_MULTI:
                 markersize=5,
                 linewidth=2,
             )
-            axs[1].plot(
+            (line_ttr,) = axs[1].plot(
                 massflows,
-                etas,
+                ttratio,
                 label=f'{rpm:.2f}',
                 marker='s',
                 markersize=5,
                 linewidth=2,
             )
 
+            perc = min(PERC_SPEEDS, key=lambda x: abs(x * HECC_DESIGN_RPM - rpm))
+            exp = EXP_DATA[perc]
+            for ax, line, key in (
+                (axs[0], line_pr, 'pratios'),
+                (axs[1], line_ttr, 'ttratios'),
+            ):
+                ax.plot(
+                    exp['massflows'],
+                    exp[key],
+                    label=f'{perc:.0%} (exp.)',
+                    linestyle='none',
+                    marker='s',
+                    markersize=8,
+                    markerfacecolor='none',
+                    color=line.get_color(),
+                )
+
         # Pressure ratio vs mass flow
         axs[0].set_xlabel(
-            'Mass flow [lbm/s]',
+            'Mass flow [kg/s]',
         )
         axs[0].set_ylabel(
             'Pressure ratio [−]',
@@ -725,15 +766,15 @@ if RUN_MULTI:
         axs[0].legend(loc='best')
         axs[0].grid(True, alpha=0.3)
 
-        # Efficiency vs pressure ratio
+        # Temperature rise ratio vs mass flow
         axs[1].set_xlabel(
-            'Mass flow [lbm/s]',
+            'Mass flow [kg/s]',
         )
         axs[1].set_ylabel(
-            'Total-to-total efficiency [−]',
+            'Total temperature rise ratio [−]',
         )
         axs[1].set_title(
-            'Compressor Performance: $\\eta$ vs PR',
+            'Compressor Map: Temperature Rise',
             fontweight='bold',
         )
         axs[1].legend(loc='best')
@@ -753,8 +794,8 @@ if RUN_MULTI:
         # Check if design speedline converged
         if design_rpm_str in computed_speedline_data:
             design_data = computed_speedline_data[design_rpm_str]
-            # Check if any points converged (at least one non-None eta)
-            if any(eta is not None for eta in design_data['etas']):
+            # Check if any points converged
+            if design_data['ttratio']:
                 fig_21k, ax_21k = plt.subplots(figsize=(9, 7))
 
                 closest_rpm = min(
