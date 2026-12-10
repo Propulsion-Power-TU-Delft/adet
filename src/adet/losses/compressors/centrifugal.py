@@ -5,10 +5,12 @@ Covers incidence, blade loading, clearance, recirculation, leakage,
 friction and mixing.
 """
 
+import CoolProp as cp
 import numpy as np
 
 from adet.equations.base_equation import (
     EquationBase,
+    EquationConfig,
 )
 from adet.equations.utils import (
     safe_abs,
@@ -19,10 +21,11 @@ from adet.equations.utils import (
     safe_sign,
 )
 from adet.losses.base_loss import LossModel
-from adet.variables import NodeVariables
+from adet.variables import NodeVariables, ThermoVariables
 
 n0 = NodeVariables(0)
 n1 = NodeVariables(1)
+thrm = ThermoVariables()
 
 
 class CaseyRushInletFunc(EquationBase):
@@ -381,38 +384,6 @@ class RecirculationOh(LossModel):
         return dht_recirc1 - safe_mean(dht)
 
 
-class LeakageAungier(LossModel):
-    def residual(
-        self,
-        rtip0: n0.geo.Rtip.Hint,
-        rr1: n1.geo.RDistr.Hint,
-        hgt0: n0.geo.Height.Hint,
-        hgt1: n1.geo.Height.Hint,
-        vt1: n1.kin.V_tan.Hint,
-        vt0: n0.kin.V_tan.Hint,
-        n_bl1: n1.geo.NumBlades.Hint,
-        n_split1: n1.geo.NumSplitters.Hint,
-        mf0: n0.oth.StreamMassFlow.Hint,
-        rho1: n1.stc.Density.Hint,
-        u1: n1.kin.BladeSpeed.Hint,
-        hyd_len1: n1.geo.HydLen.Hint,
-        cl0: n0.geo.TipClearance.Hint,
-        cl1: n1.geo.TipClearance.Hint,
-        dht_leak1: n1.loss.Dht_leakage.Hint,
-    ):
-        num_blades = n_bl1 + n_split1
-        clearance = (cl0 + cl1) / 2
-
-        R_mean = (rtip0 + rr1) / 2
-        H_mean = (hgt0 + hgt1) / 2
-        Dp_cl = (mf0 * ((rr1 * vt1) - (rtip0 * vt0))) / (
-            num_blades * R_mean * H_mean * hyd_len1
-        )
-        U_cl = 0.816 * (2 * Dp_cl / rho1) ** 0.5
-        m_cl = rho1 * num_blades * clearance * hyd_len1 * U_cl
-        return dht_leak1 - m_cl * U_cl * u1 / (2 * mf0)
-
-
 class LeakageLostWork(LossModel):
     def residual(
         self,
@@ -469,18 +440,483 @@ class SkinFrictionJansen(LossModel):
         return r1, r2, r3
 
 
+# *** Aungier Loss Set
+# R. H. Aungier (1995), Mean Streamline Aerodynamic Performance Analysis of
+# Centrifugal Compressors, J. Turbomach. 117. Equation numbers refer to it.
+# Paper angles are from the tangent, adet angles from the meridional direction
+# (backsweep negative): sin(beta_paper) = cos(MetalAngle).
+
+
+def _aungier_loading(w0, w1, work, u1, rr1, camb_len1, n_bl_eff1):
+    """Blade velocity difference, max velocity and D_eq, Eqs. (11)-(12)"""
+    dw = 4 * np.pi * rr1 * work / (u1 * n_bl_eff1 * camb_len1)
+    w_max = (w0 + w1 + dw) / 2
+
+    return dw, w_max, w_max / w1
+
+
+class AungierThroat(EquationBase):
+    """Isentropic throat relative velocity (no solution past throat choking)"""
+
+    config = EquationConfig(
+        input_pair=cp.HmassSmass_INPUTS,
+        out_properties=(thrm.Density,),
+    )
+
+    def residual(
+        self,
+        mf0: n0.oth.TotMassFlow.Hint,
+        h_rlt0: n0.rlt.Enthalpy.Hint,
+        s0: n0.stc.Entropy.Hint,
+        area_thr: n0.geo.ThroatArea.Hint,
+        w_th0: n0.kin.W_th.Hint,
+    ):
+        rho_th = safe_mean(self.eos(h_rlt0 - w_th0**2 / 2, s0))
+
+        return mf0 - rho_th * w_th0 * area_thr
+
+
+class IncidenceAungier(LossModel):
+    """Eq. (16), spanwise mean"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        wm0: n0.kin.W_mer.Hint,
+        metal_ang0: n0.geo.MetalAngle.Hint,
+        dht_inc1: n1.loss.Dht_incidence.Hint,
+    ):
+        dht = 0.4 * (w0 - wm0 / np.cos(metal_ang0)) ** 2
+
+        return dht_inc1 - safe_mean(dht)
+
+
+class EntranceDiffusionAungier(LossModel):
+    """Eqs. (17)-(19), including the inducer stall limit"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w_tip0: n0.kin.W_tip.Hint,
+        w_th0: n0.kin.W_th.Hint,
+        dht_inc1: n1.loss.Dht_incidence.Hint,
+        dht_dif1: n1.loss.Dht_diffusion.Hint,
+    ):
+        dht_inc = safe_mean(dht_inc1)
+        dht = 0.4 * (safe_mean(w0) - w_th0) ** 2 - dht_inc
+        dht_stall = 0.5 * safe_max(0.0, w_tip0 - 1.75 * w_th0) ** 2 - dht_inc
+
+        return dht_dif1 - safe_max(0.0, safe_max(dht, dht_stall))
+
+
 class AungierChoking(LossModel):
+    """Eqs. (20)-(21), with x = 11 - 10 C_r A_th / A* (misprinted in the paper)"""
+
     def residual(
         self,
         area_chk: n0.geo.ChokeArea.Hint,
         area_thr: n0.geo.ThroatArea.Hint,
-        Dht_chk: n1.loss.Dht_choking.Hint,
+        rhub0: n0.geo.Rhub.Hint,
+        rtip0: n0.geo.Rtip.Hint,
+        metal_ang0: n0.geo.MetalAngle.Hint,
         w0: n0.kin.W_mag.Hint,
+        Dht_chk: n1.loss.Dht_choking.Hint,
     ):
-        X = 11 - 10 * area_thr / area_chk
-        loss = safe_max(
-            0.0,
-            0.5 * (0.05 * X + X**7),
+        area_in = np.pi * (rtip0**2 - rhub0**2) * np.cos(safe_mean(metal_ang0))
+        ratio = area_in / area_thr
+        contraction = safe_min(ratio**0.5, 1 - (ratio - 1) ** 2)
+
+        X = 11 - 10 * contraction * area_thr / area_chk
+        loss = safe_max(0.0, 0.5 * (0.05 * X + X**7))
+
+        return Dht_chk - safe_mean(w0) ** 2 * loss
+
+
+class SkinFrictionAungier(LossModel):
+    """Eq. (22), pipe friction factor (Fanning) with transition and roughness"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        w_th0: n0.kin.W_th.Hint,
+        rho1: n1.stc.Density.Hint,
+        visc1: n1.stc.Viscosity.Hint,
+        area_thr: n0.geo.ThroatArea.Hint,
+        hgt0: n0.geo.Height.Hint,
+        hgt1: n1.geo.Height.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        n_bl1: n1.geo.NumBlades.Hint,
+        n_split1: n1.geo.NumSplitters.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        abs_rough1: n1.geo.AbsRoughness.Hint,
+        cf_smooth1: n1.oth.Cf_smooth.Hint,
+        cf_rough1: n1.oth.Cf_rough.Hint,
+        dht_skin1: n1.loss.Dht_skin.Hint,
+    ):
+        w_out = safe_mean(w1)
+        w_sq = safe_max(
+            (safe_mean(w0) ** 2 + w_out**2) / 2,
+            (w_th0**2 + w_out**2) / 2,
         )
 
-        return Dht_chk - w0**2 * loss
+        # Hydraulic diameter, mean of throat and discharge
+        open_th = area_thr / (n_bl1 * hgt0)
+        open_out = (
+            2
+            * np.pi
+            * safe_mean(rr1)
+            * np.cos(safe_mean(metal_ang1))
+            / (n_bl1 + n_split1)
+        )
+        diam_th = 2 * open_th * hgt0 / (open_th + hgt0)
+        diam_out = 2 * open_out * hgt1 / (open_out + hgt1)
+        hyd_diam = (diam_th + diam_out) / 2
+
+        Re = safe_mean(rho1) * w_sq**0.5 * hyd_diam / safe_mean(visc1)
+        rough = abs_rough1 / hyd_diam
+        Re_turb = safe_max(Re, 4000.0)
+
+        r1 = 1 / (4 * cf_smooth1) ** 0.5 + 2 * np.log10(
+            2.51 / (Re_turb * (4 * cf_smooth1) ** 0.5)
+        )
+        r2 = 1 / (4 * cf_rough1) ** 0.5 + 2 * np.log10(rough / 3.71)
+
+        Re_e = safe_max((Re - 2000) * rough, 60.0)
+        cf_turb = cf_smooth1 + safe_max(0.0, cf_rough1 - cf_smooth1) * (1 - 60 / Re_e)
+
+        blend = safe_max(0.0, safe_min(Re / 2000 - 1, 1.0))
+        cf = (1 - blend) * 16 / safe_min(Re, 2000.0) + blend * cf_turb
+
+        r3 = dht_skin1 - 2 * cf * w_sq * camb_len1 / hyd_diam
+
+        return r1, r2, r3
+
+
+class BladeLoadingAungier(LossModel):
+    """Eq. (23), blade-to-blade loading"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        ht0: n0.tot.Enthalpy.Hint,
+        ht1: n1.tot.Enthalpy.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        dht_load1: n1.loss.Dht_loading.Hint,
+    ):
+        dw, _, _ = _aungier_loading(
+            safe_mean(w0),
+            safe_mean(w1),
+            safe_mean(ht1 - ht0),
+            safe_mean(u1),
+            safe_mean(rr1),
+            camb_len1,
+            n_bl_eff1,
+        )
+
+        return dht_load1 - dw**2 / 48
+
+
+class HubShroudLoadingAungier(LossModel):
+    """Eq. (23), hub-to-shroud loading"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        mer_angle0: n0.geo.MeridionalAngle.Hint,
+        mer_angle1: n1.geo.MeridionalAngle.Hint,
+        mer_len1: n1.geo.MerLength.Hint,
+        hgt0: n0.geo.Height.Hint,
+        hgt1: n1.geo.Height.Hint,
+        dht_hs1: n1.loss.Dht_hubshroud.Hint,
+    ):
+        curvature = (mer_angle1 - mer_angle0) / safe_mean(mer_len1)
+        height = (hgt0 + hgt1) / 2
+        w_mean = (safe_mean(w0) + safe_mean(w1)) / 2
+
+        return dht_hs1 - (curvature * height * w_mean) ** 2 / 12
+
+
+class DistortionAungier(LossModel):
+    """
+    Discharge profile distortion, Eqs. (6)-(8) and (24).
+    The throat suction surface angle of Eq. (8) is taken as the inlet metal angle.
+    """
+
+    def residual(
+        self,
+        w1: n1.kin.W_mag.Hint,
+        wm1: n1.kin.W_mer.Hint,
+        rho0: n0.stc.Density.Hint,
+        rho1: n1.stc.Density.Hint,
+        rhub0: n0.geo.Rhub.Hint,
+        rtip0: n0.geo.Rtip.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        hgt1: n1.geo.Height.Hint,
+        metal_ang0: n0.geo.MetalAngle.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        cl0: n0.geo.TipClearance.Hint,
+        cl1: n1.geo.TipClearance.Hint,
+        dht_skin1: n1.loss.Dht_skin.Hint,
+        dht_hs1: n1.loss.Dht_hubshroud.Hint,
+        dht_dist1: n1.loss.Dht_distortion.Hint,
+    ):
+        area_in = np.pi * (rtip0**2 - rhub0**2) * np.cos(safe_mean(metal_ang0))
+        area_out = 2 * np.pi * safe_mean(rr1) * hgt1 * np.cos(safe_mean(metal_ang1))
+        camb_len = safe_mean(camb_len1)
+
+        blockage = (
+            safe_mean(dht_skin1 + dht_hs1) / safe_mean(w1) ** 2
+            + (0.3 + (hgt1 / camb_len) ** 2)
+            * (area_out / area_in) ** 2
+            * (safe_mean(rho1) / safe_mean(rho0))
+            * hgt1
+            / camb_len
+            + (cl0 + cl1) / 2 / (2 * hgt1)
+        )
+        distortion = 1 / (1 - safe_min(blockage, 0.9))
+
+        return dht_dist1 - 0.5 * ((distortion - 1) * safe_mean(wm1)) ** 2
+
+
+class WakeMixingAungier(LossModel):
+    """Eq. (26)"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        wm1: n1.kin.W_mer.Hint,
+        wt1: n1.kin.W_tan.Hint,
+        ht0: n0.tot.Enthalpy.Hint,
+        ht1: n1.tot.Enthalpy.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        bld_thick1: n1.geo.BldThick.Hint,
+        n_bl1: n1.geo.NumBlades.Hint,
+        n_split1: n1.geo.NumSplitters.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        dht_mix1: n1.loss.Dht_mixing.Hint,
+    ):
+        w_out = safe_mean(w1)
+        r_out = safe_mean(rr1)
+        _, _, d_eq = _aungier_loading(
+            safe_mean(w0),
+            w_out,
+            safe_mean(ht1 - ht0),
+            safe_mean(u1),
+            r_out,
+            camb_len1,
+            n_bl_eff1,
+        )
+        w_sep = w_out * safe_max(1.0, d_eq / 2)
+
+        # Discharge area inside the blades over the annulus area
+        open_ratio = 1 - (n_bl1 + n_split1) * safe_mean(bld_thick1) / (
+            2 * np.pi * r_out * np.cos(safe_mean(metal_ang1))
+        )
+        w_mixed = ((safe_mean(wm1) * open_ratio) ** 2 + safe_mean(wt1) ** 2) ** 0.5
+
+        return dht_mix1 - 0.5 * (w_sep - w_mixed) ** 2
+
+
+class SupercriticalAungier(LossModel):
+    """
+    Eqs. (27)-(28). W* is the sonic velocity of the inlet choking state
+    (requires `ChokingArea`).
+    """
+
+    config = EquationConfig(
+        input_pair=cp.PT_INPUTS,
+        out_properties=(thrm.SpeedSound,),
+    )
+
+    def residual(
+        self,
+        p_chk: n0.oth.ChkPressure.Hint,
+        T_chk: n0.oth.ChkTemperature.Hint,
+        mach0: n0.kin.RelMach.Hint,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        ht0: n0.tot.Enthalpy.Hint,
+        ht1: n1.tot.Enthalpy.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        dht_cr1: n1.loss.Dht_supercrit.Hint,
+    ):
+        _, w_max, _ = _aungier_loading(
+            safe_mean(w0),
+            safe_mean(w1),
+            safe_mean(ht1 - ht0),
+            safe_mean(u1),
+            safe_mean(rr1),
+            camb_len1,
+            n_bl_eff1,
+        )
+        mach_in = safe_mean(mach0)
+        mach_crit = mach_in * self.eos(p_chk, T_chk) / w_max
+
+        return dht_cr1 - 0.2 * (safe_max(0.0, mach_in - mach_crit) * w_max) ** 2
+
+
+class _ClearanceGapAungier(LossModel):
+    @staticmethod
+    def _gap_flow(mf, vt0, vt1, rmid0, rmid1, hgt0, hgt1, n_bl, length, s, rho):
+        """Pressure difference, velocity and massflow of the gap, Eqs. (39)-(41)"""
+        dp = safe_abs(mf * (rmid1 * vt1 - rmid0 * vt0)) / (
+            n_bl * (rmid0 + rmid1) / 2 * (hgt0 + hgt1) / 2 * length
+        )
+        u_cl = 0.816 * (2 * dp / rho) ** 0.5
+
+        return dp, u_cl, rho * n_bl * s * length * u_cl
+
+
+class ClearanceAungier(_ClearanceGapAungier):
+    """Open impeller clearance gap loss, Eq. (25)"""
+
+    def residual(
+        self,
+        mf0: n0.oth.TotMassFlow.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        rmid0: n0.geo.Rmid.Hint,
+        rmid1: n1.geo.Rmid.Hint,
+        hgt0: n0.geo.Height.Hint,
+        hgt1: n1.geo.Height.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        mer_len1: n1.geo.MerLength.Hint,
+        cl0: n0.geo.TipClearance.Hint,
+        cl1: n1.geo.TipClearance.Hint,
+        rho1: n1.stc.Density.Hint,
+        dht_cl1: n1.loss.Dht_clearance.Hint,
+    ):
+        rho = safe_mean(rho1)
+        dp, _, mf_cl = self._gap_flow(
+            mf0,
+            safe_mean(vt0),
+            safe_mean(vt1),
+            rmid0,
+            rmid1,
+            hgt0,
+            hgt1,
+            n_bl_eff1,
+            safe_mean(mer_len1),
+            (cl0 + cl1) / 2,
+            rho,
+        )
+
+        return dht_cl1 - mf_cl * dp / (mf0 * rho)
+
+
+# * Parasitic work: adds to the work input, not to the entropy rise
+
+
+class LeakageAungier(_ClearanceGapAungier):
+    """Open impeller leakage work, second term of Eq. (10)"""
+
+    def residual(
+        self,
+        mf0: n0.oth.TotMassFlow.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        rmid0: n0.geo.Rmid.Hint,
+        rmid1: n1.geo.Rmid.Hint,
+        hgt0: n0.geo.Height.Hint,
+        hgt1: n1.geo.Height.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        mer_len1: n1.geo.MerLength.Hint,
+        cl0: n0.geo.TipClearance.Hint,
+        cl1: n1.geo.TipClearance.Hint,
+        rho1: n1.stc.Density.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        dht_leak1: n1.loss.Dht_leakage.Hint,
+    ):
+        _, u_cl, mf_cl = self._gap_flow(
+            mf0,
+            safe_mean(vt0),
+            safe_mean(vt1),
+            rmid0,
+            rmid1,
+            hgt0,
+            hgt1,
+            n_bl_eff1,
+            safe_mean(mer_len1),
+            (cl0 + cl1) / 2,
+            safe_mean(rho1),
+        )
+
+        return dht_leak1 - mf_cl * u_cl * safe_mean(u1) / (2 * mf0)
+
+
+class DiskFrictionAungier(LossModel):
+    """
+    Open impeller disk friction, Eqs. (10) and (38). Daily and Nece torque
+    coefficient without seal leakage, i.e. K = K_0 in Eq. (37).
+    """
+
+    def residual(
+        self,
+        mf0: n0.oth.TotMassFlow.Hint,
+        rho1: n1.stc.Density.Hint,
+        visc1: n1.stc.Viscosity.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        back_cl1: n1.geo.BackClearance.Hint,
+        dht_disk1: n1.loss.Dht_disk.Hint,
+    ):
+        rho, u, r = safe_mean(rho1), safe_mean(u1), safe_mean(rr1)
+        Re = rho * u * r / safe_mean(visc1)
+        gap = back_cl1 / r
+
+        # The four Daily and Nece regimes, the largest one applies
+        cm = safe_max(
+            safe_max(2 * np.pi / (gap * Re), 3.7 * gap**0.1 / Re**0.5),
+            safe_max(0.08 / (gap ** (1 / 6) * Re**0.25), 0.102 * gap**0.1 / Re**0.2),
+        )
+
+        return dht_disk1 - 0.8 * cm * rho * u**3 * r**2 / (2 * mf0)
+
+
+class RecirculationAungier(LossModel):
+    """Recirculation work, Eqs. (11)-(13), active for D_eq > 2"""
+
+    def residual(
+        self,
+        w0: n0.kin.W_mag.Hint,
+        w1: n1.kin.W_mag.Hint,
+        wm1: n1.kin.W_mer.Hint,
+        wt1: n1.kin.W_tan.Hint,
+        ht0: n0.tot.Enthalpy.Hint,
+        ht1: n1.tot.Enthalpy.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        rr1: n1.geo.RDistr.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        camb_len1: n1.geo.CamberLength.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        dht_recirc1: n1.loss.Dht_recirculation.Hint,
+    ):
+        u = safe_mean(u1)
+        _, _, d_eq = _aungier_loading(
+            safe_mean(w0),
+            safe_mean(w1),
+            safe_mean(ht1 - ht0),
+            u,
+            safe_mean(rr1),
+            camb_len1,
+            n_bl_eff1,
+        )
+        swirl = -safe_mean(wt1) / safe_mean(wm1) + 2 * np.tan(safe_mean(metal_ang1))
+        work_coeff = safe_max(0.0, d_eq / 2 - 1) * safe_max(0.0, swirl)
+
+        return dht_recirc1 - work_coeff * u**2
