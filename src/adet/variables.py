@@ -67,6 +67,7 @@ class KinematicVariables(VariableEnum):
     MachThroat = VarSpec('mach_thr', '', 0.5)
     VmRatio = VarSpec('VmRatio', '', 1.0)
     W_choke = VarSpec('W_choke', 'm / s', scalar=True)
+    W_th = VarSpec('W_th', 'm / s', 100.0, (0.0, 2e3), scalar=True)
     BetaOpt = VarSpec('beta_opt', 'rad')
     DevAngle = VarSpec('dev_angle', 'rad', 0.01)
     IncAngle = VarSpec('inc_angle', 'rad')
@@ -96,6 +97,7 @@ class GeometricVariables(VariableEnum):
     CumArea = VarSpec('cum_area', 'm**2', 0.3, scalar=True)
     EffArea = VarSpec('area_eff', 'm**2', 0.1)
     MerChord = VarSpec('mer_chord', 'm', 0.1)
+    MerLength = VarSpec('mer_len', 'm', 0.1)  # Meridional streamline length
     AxialLength = VarSpec('axial_len', 'm', 0.1)
     Stagger = VarSpec('stag_angle', 'rad', 0.1)
     BldThick = VarSpec('bld_thick', 'm', 0.005)
@@ -167,6 +169,10 @@ class Losses(VariableEnum):
     Dht_recirculation = VarSpec('dht_recirculation', 'J / kg')
     Dht_leakage = VarSpec('dht_leakage', 'J / kg')
     Dht_lost = VarSpec('dht_lost', 'J / kg')
+    Dht_diffusion = VarSpec('dht_diffusion', 'J / kg')
+    Dht_hubshroud = VarSpec('dht_hubshroud', 'J / kg')
+    Dht_distortion = VarSpec('dht_distortion', 'J / kg')
+    Dht_supercrit = VarSpec('dht_supercrit', 'J / kg')
     Dht_total = VarSpec('dtot_hmass', 'J / kg')
     # Entropy based
     Ds_shock = VarSpec('ds_shock', 'J / kg / K')

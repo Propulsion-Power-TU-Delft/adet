@@ -14,6 +14,7 @@ from adet.equations.utils import (
     get_midspan_idx,
     safe_abs,
     safe_if_else,
+    safe_max,
 )
 from adet.variables import NodeVariables, ThermoVariables
 
@@ -83,6 +84,56 @@ class BackstromSlip(DeviationModel):
         r3 = wt1 - (wt_noslip - slip_velocity)
 
         return r1, r2, r3
+
+
+class WiesnerSlip(DeviationModel):
+    """
+    Wiesner (1967) slip factor with the limiting radius ratio correction, as
+    given by Aungier (1995), J. Turbomach. 117, Eqs. (3)-(5).
+
+    Conventions:
+    - Metal angle from the meridional direction (backsweep negative), so the
+        blade angle from tangential of the paper is beta2 = 90 deg - |angle|
+    - Blade number is the effective one (splitters weighted by their length),
+        requires `EffectiveBladeNumber` at the outlet
+    - slip_velocity: American slip-factor definition, u1 (1 - slip)
+    - The radius ratio limit is not checked separately for the splitters
+    """
+
+    def residual(
+        self,
+        slip1: n1.oth.SlipFactor.Hint,
+        rmid0: n0.geo.Rmid.Hint,
+        rmid1: n1.geo.Rmid.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        mer_angle1: n1.geo.MeridionalAngle.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        wm1: n1.kin.W_mer.Hint,
+        wt1: n1.kin.W_tan.Hint,
+    ):
+        beta2 = np.pi / 2 - safe_abs(metal_ang1)  # from tangential [rad]
+
+        # Eq. (3)
+        slip_wiesner = 1 - np.sin(mer_angle1) * np.sin(beta2) ** 0.5 / n_bl_eff1**0.7
+
+        # Eq. (4)
+        slip_star = np.sin(np.radians(19) + 0.2 * beta2)
+        ratio_lim = (slip_wiesner - slip_star) / (1 - slip_star)
+
+        # Eq. (5), the floor keeps the derivative of the power finite
+        excess = safe_max(1e-6, (rmid0 / rmid1 - ratio_lim) / (1 - ratio_lim))
+        exponent = (beta2 * 18 / np.pi) ** 0.5  # (beta2 [deg] / 10)^0.5
+
+        r1 = slip1 - slip_wiesner * (1 - excess**exponent)
+
+        slip_velocity = u1 * (1 - slip1)
+
+        wt_noslip = wm1 * np.tan(metal_ang1)
+
+        r2 = wt1 - (wt_noslip - slip_velocity)
+
+        return r1, r2
 
 
 class QiuSlip(DeviationModel):
