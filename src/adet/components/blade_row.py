@@ -10,6 +10,7 @@ from adet.components.connections import Shaft
 from adet.deviation import ZeroDeviation
 from adet.equations import EquationBase
 from adet.equations.fundamental import (
+    ConstantAngMomentum,
     ConstRelEnthalpy,
     EulerEquation,
     MassConservation,
@@ -25,6 +26,7 @@ from adet.equations.geometrical import (
     RadialGeometry,
 )
 from adet.geometry import BezierCurve, StraightLine
+from adet.losses.basic import IsentropicLink
 from adet.losses.stationary.diffuser import (
     AmiranteDiffuserMomentum,
     ExitConeLoss,
@@ -258,6 +260,38 @@ class StanitzVanelessDiffuser(VanelessDiffuser):
     ]
 
     # NOTE: The wake fraction is not used by the Stanitz model
+    from_previous_node = (
+        ABSOLUTE_LINK
+        + GEOM_LINK
+        + [
+            _geo.HDistr,
+            _geo.RDistr,
+        ]
+    )
+
+
+class IsentropicVanelessSpace(VanelessDiffuser):
+    """
+    Frictionless vaneless space: constant entropy and angular momentum, with the
+    passage width set by the geometry (e.g. a pinch). Total conditions are
+    therefore unchanged, only the static ones differ between inlet and outlet.
+    """
+
+    base_equations = [
+        # Fundamental equations
+        (ConstRelEnthalpy, (0, 1)),
+        (ConstantAngMomentum, (0, 1)),
+        (IsentropicLink, (0, 1)),
+        (MassConservation, (0, 1)),
+        # Meridional Geometry
+        (MeridionalGeometry, 1),
+        # No blades
+        (ZeroBlockage, 0),
+        (ZeroBlockage, 1),
+        # Extra definitions
+        (RadialGeometry, (0, 1)),
+    ]
+
     from_previous_node = (
         ABSOLUTE_LINK
         + GEOM_LINK
