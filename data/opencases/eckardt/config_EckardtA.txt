@@ -1,0 +1,82 @@
+[General_Settings]
+output_dir =          EckardtA
+run_type =            validation
+verbosity =           1
+export_results =      N
+
+[Fluid_Properties]
+fluid =               Air
+EoS =                 REFPROP
+exp =                 1
+pseudo_fluid =        N
+n_seg =               0
+d_seg =               0
+epsilon_k =           0
+dipole_moment =       0
+
+[Operating_Conditions]
+Pt_in =               101325
+Tt_in =               288.15
+rpm_design =          16000
+rpm_vec =             10000   12000   14000   16000
+m_design =            5.50
+m_choke_vec =         7.00   7.00   7.30   7.50
+
+[Geometry]
+R1_hub =              0.06
+R1_shroud =           0.14
+R2 =                  0.20
+R_shaft =             0.0
+H2 =                  0.0267
+Lax =                 0.13
+Nbl =                 20
+Nsplit =              0
+beta1_hub_blade =     -40
+beta1_mid_blade =     -53
+beta1_shroud_blade =  -63
+beta2_blade =         -30
+tip_clearance_in =    0.000190
+tip_clearance_out =   0.000235
+flag_clearance =      absolute
+bf_clearance =        0.000235
+roughness =           0.00001
+flag_roughness =      absolute
+t_le_min =            0.0025
+t_le_max =            0.0025
+t_te_min =            0.00125
+t_te_max =            0.00125
+H_pinch =             0.01362
+R_pinch =             0.338
+R3_R2 =               1.69
+Rc_vol =              0.0
+t_wall =              0.0
+t_bf =                0.0
+rho_impeller =        0.0
+rho_casing =          0.0
+
+[Advanced_Settings]
+slip_model =          backstrom
+incidence_model =     galvas
+shock_model =         denton
+loading_model =       coppage
+friction_model =      vdb
+mixing_model =        johnston
+clearance_model =     brasz
+disk_model =          daily
+recirculation_model = oh
+leakage_model =       aungier
+diffuser_model =      stanitz
+volute_shape =        circular
+F0 =                  5.0
+work_loss_coeff =     0.2
+Cf_imp =              0.0
+k_diff =              0.008
+out_station =         2
+
+[Twin-Stage_Settings]
+bearings_cooling =    N
+motor_cooling =       N
+flow_injection =      N
+m_bearings =          0.0
+m_injection =         0.0
+Q_bearings =          0.0

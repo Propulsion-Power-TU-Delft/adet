@@ -1,0 +1,22 @@
+parameter,unit,O,A,description
+design_rpm,rpm,14000,14000,Design speed
+design_mdot,kg/s,5.31,4.54,Design mass flow
+d1_hub,mm,90,120,Inlet hub diameter
+d1_mid,mm,208,215.4,Inlet mid diameter
+d1_tip,mm,280,280,Inlet shroud diameter
+chi1_hub,deg,5.6,12.4,Inlet meridional angle at hub
+chi1_mid,deg,2.1,5,Inlet meridional angle at mid span
+chi1_tip,deg,0,0,Inlet meridional angle at shroud
+beta1_hub,deg,31.7,39.3,Inlet blade angle at hub (from meridional)
+beta1_mid,deg,55,56,Inlet blade angle at mid span (from meridional)
+beta1_tip,deg,62.6,62.6,Inlet blade angle at shroud (from meridional)
+backsweep,deg,0,30,Exit blade angle from radial
+num_blades,,20,20,Full blades (no splitters)
+thickness1,mm,2.7,3.4,Blade thickness at the inlet
+tip_clearance,mm,0.5,0.5,Tip clearance
+d2,mm,400,400,Impeller exit diameter
+b2,mm,26,26,Impeller exit width
+axial_length,mm,130,130,Axial length
+mer_length,mm,173.9,169.3,Meridional length
+camber_length,mm,204.8,204.8,Blade camber line length
+d3,mm,676,676,Vaneless diffuser exit diameter (rating station)
