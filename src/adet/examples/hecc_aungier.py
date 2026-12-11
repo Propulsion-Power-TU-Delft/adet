@@ -1,6 +1,11 @@
-"""NASA's High Efficiency centrifugal compressor with the Aungier loss set"""
+"""NASA's High Efficiency centrifugal compressor with the Aungier loss set
 
-from adet.tools.coolprop_utils import DebugAbstractState
+Impeller: the Aungier (1995) loss set, Wiesner slip. Vaneless diffuser: the
+same model as `nasa_hecc.py`, Stanitz momentum equations with
+Cf = 0.015 (1.8e5 / Re)^0.2, through the pinch to R3 / R2 = 1.415. Compared
+with the baseline plastic inlet test (TD00) at the impeller exit rating
+station (30) and at the diffuser outlet (70).
+"""
 
 import logging
 
@@ -16,7 +21,7 @@ from adet.components.blade_row import RowGeometry, StanitzVanelessDiffuser
 from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 from adet.deviation import WiesnerSlip, ZeroDeviation
-from adet.equations.base_equation import EquationConfig, LossApplier
+from adet.equations.base_equation import DeviationModel, EquationConfig, LossApplier
 from adet.equations.control_volumes import (
     ChokingArea,
     OptimalIncidence,
@@ -52,10 +57,17 @@ from adet.losses.compressors.centrifugal import (
     SupercriticalAungier,
     WakeMixingAungier,
 )
+from adet.losses.stationary.diffuser import DiffuserFrictionCoefficient
 from adet.solution import solve_root_problem
 from adet.tools.data import HECC_DESIGN_RPM, hecc_speedline_data
 from adet.tools.interpolation import resample_linear
 from adet.tools.loggers import setup_logger
+from adet.tools.performance_map import (
+    OperatingPoint,
+    compute_speedlines,
+    plot_loss_breakdown,
+    plot_speedlines,
+)
 from adet.tools.plotting import setup_mpl
 from adet.variables import NodeVariables, ThermoVariables
 
@@ -76,7 +88,8 @@ setup_mpl(
 )
 
 NUM_SPAN = 1
-CP_AIR = 1.4 * 287 / 0.4  # J / kg / K, of the ideal gas below
+GAMMA = 1.4
+CP_AIR = GAMMA * 287 / (GAMMA - 1)  # J / kg / K, of the ideal gas below
 ENABLE_LOSSES = True
 RUN_MULTI = True
 RUN_SPEEDLINES = True
@@ -96,7 +109,6 @@ BOUNDS = {
 # +++ Fluid settings
 thrm = ThermoVariables()
 
-real_state = DebugAbstractState('HEOS', 'Air')
 ideal_state = IdealGasState(1.4, 287, 2e-5)
 
 fluid_settings = FluidSettings(
@@ -181,6 +193,21 @@ class LossPicker(LossApplier):
         return r1, r2
 
 
+class FixedSlip(DeviationModel):
+    """Slip factor imposed as a boundary condition, with the slip velocity of
+    `WiesnerSlip` (American definition, u1 (1 - slip))"""
+
+    def residual(
+        self,
+        slip1: n1.oth.SlipFactor.Hint,
+        metal_ang1: n1.geo.MetalAngle.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        wm1: n1.kin.W_mer.Hint,
+        wt1: n1.kin.W_tan.Hint,
+    ):
+        return wt1 - (wm1 * np.tan(metal_ang1) - u1 * (1 - slip1))
+
+
 # +++ Boundary conditions
 
 
@@ -215,25 +242,60 @@ EQS_WITH_LOSSES = {
 # *** Speedline definitions
 R_HUB = 0.04064
 R_TIP = 0.1076833
+R_OUT = 0.2159
+H_OUT = 0.01524
 NUM_BLADES = 15
-height = R_TIP - R_HUB
+T_TE = (0.000889 + 0.003175) / 2  # Trailing edge thickness, hub and tip mean
+
+# *** Vaneless diffuser: linear pinch from the impeller exit (0.600 in) through
+# station 30 (R 9.108 in, 0.481 in) to 0.420 in at R 0.2418 m, then parallel
+# walls to the diffuser outlet, R3 / R2 = 1.415, taken as station 70
+R_30 = Quantity(9.108, 'inch').to('m').magnitude
+R_PINCH = 0.241808
+R_70 = 1.415312187 * R_OUT
+H_30 = Quantity(0.481, 'inch').to('m').magnitude
+H_PINCH = 0.010668
+# Radial steps of the Stanitz model per segment
+DIFF_R = np.concatenate(
+    [
+        np.linspace(R_OUT, R_30, 3),
+        np.linspace(R_30, R_PINCH, 3)[1:],
+        np.linspace(R_PINCH, R_70, 7)[1:],
+    ]
+)
+DIFF_H = np.interp(
+    DIFF_R, [R_OUT, R_30, R_PINCH, R_70], [H_OUT, H_30, H_PINCH, H_PINCH]
+)
+NUM_DIFF_STEPS = len(DIFF_R) - 1
+DIFF_FRIC_CONST = 0.015  # k_diff
+# Hydraulic diameter of the impeller exit passage
+_pass_width = 2 * np.pi * R_OUT / (2 * NUM_BLADES) - T_TE
+DIFF_HYD_DIAM = 4 * _pass_width * H_OUT / (2 * (_pass_width + H_OUT))
 
 # *** Experimental speedlines, all in corrected values
 PERC_SPEEDS = [0.75, 0.85, 0.9, 0.95, 1.0]
 MASS_OFFSET = 0.05  # Widening of the experimental mass flow range
+STATIONS = ('30', '70')
 
 EXP_DATA = {}
 for perc in PERC_SPEEDS:
     data = hecc_speedline_data(perc).sort_values('MDOTC')
     EXP_DATA[perc * HECC_DESIGN_RPM] = {
         'massflows': Quantity(data['MDOTC'].to_numpy(), 'lb/s').to('kg/s').magnitude,
-        # Station 30: closest to the impeller outlet
-        'pratios': data['TPR30'].to_numpy(),
-        # Total temperature rise ratio, (Tt30 - Tt0) / Tt0
-        'ttratios': data['TTR30'].to_numpy(),
+        # Total pressure ratio and total temperature rise ratio (Tt - Tt0) / Tt0
+        **{f'TPR{st}': data[f'TPR{st}'].to_numpy() for st in STATIONS},
+        **{f'TTR{st}': data[f'TTR{st}'].to_numpy() for st in STATIONS},
     }
 
 SPEEDS = list(EXP_DATA)
+
+# *** Design point, where the slip factor is calibrated against TTR30
+DESIGN_MASSFLOW = Quantity(11.0, 'lb/s').to('kg/s').magnitude
+_exp_design = EXP_DATA[HECC_DESIGN_RPM]
+TTR30_DESIGN = float(
+    np.interp(DESIGN_MASSFLOW, _exp_design['massflows'], _exp_design['TTR30'])
+)
+CALIBRATE_SLIP = True
 SPEED_LINES = {
     rpm: (
         (1 - MASS_OFFSET) * exp['massflows'].min(),
@@ -242,10 +304,11 @@ SPEED_LINES = {
     for rpm, exp in EXP_DATA.items()
 }
 
-# Design point: first point of the design speedline
-DESIGN_MASSFLOW = (
-    Quantity(hecc_speedline_data(1.0)['MDOTC'].iloc[0], 'lb/s').to('kg/s').magnitude
-)
+# First solution: lowest mass flow of the 85% speed line, where the throat is far
+# from choking and the solver settles on its subsonic root. At 75% speed the
+# initial (isentropic, no slip) solution with the diffuser does not converge
+START_RPM = SPEEDS[1]
+START_MASSFLOW = SPEED_LINES[START_RPM][0]
 
 # *** Metal angle definition
 METAL_ANGLE = np.array(np.radians([-33, -44, -56]))
@@ -254,7 +317,6 @@ BLADE_THICKNESS = np.array([0.003048, 0.000762])
 # *** Thickness distribution
 angle_distr = resample_linear(METAL_ANGLE, NUM_SPAN + 1)
 thick_distr = resample_linear(BLADE_THICKNESS, NUM_SPAN + 1)
-rad_distr = np.linspace(R_HUB, R_TIP, NUM_SPAN + 1)
 
 
 def convert_to_cell_centers(distr: NDArray):
@@ -263,19 +325,37 @@ def convert_to_cell_centers(distr: NDArray):
 
 angle_distr = convert_to_cell_centers(angle_distr)
 thick_distr = convert_to_cell_centers(thick_distr)
-rad_distr = convert_to_cell_centers(rad_distr)
-
-throat_area = (
-    height
-    * NUM_BLADES
-    / NUM_SPAN
-    * np.sum(2 * np.pi * rad_distr / NUM_BLADES * np.cos(angle_distr) - thick_distr)
-)
-throat_area = 0.0196555
 
 if NUM_SPAN == 1:
     angle_distr = np.array(np.radians([-44]))
     thick_distr = np.array([0.001905])
+
+
+# Losses by physical mechanism, stacked from the impeller inlet to the exit,
+# then the parasitic work. Aungier (1995) Eqs.: incidence (16), entrance
+# diffusion (17), choking (21), shocks (28), skin friction (22), blade loading
+# and hub-to-shroud (23), tip clearance (25), wake mixing (26), exit distortion
+# (24), disk friction and tip leakage (10), recirculation (13)
+LOSS_LABELS = {
+    # Inlet: flow entering the blade row
+    n1.loss.Dht_incidence: 'Incidence',
+    n1.loss.Dht_diffusion: 'Entrance diffusion',
+    n1.loss.Dht_choking: 'Choking',
+    n1.loss.Dht_supercrit: 'Shocks',
+    # Passage: through the blade channel
+    n1.loss.Dht_skin: 'Skin friction',
+    n1.loss.Dht_loading: 'Blade loading',
+    n1.loss.Dht_hubshroud: 'Hub-to-shroud',
+    n1.loss.Dht_clearance: 'Tip clearance',
+    # Exit: mixing out of the discharge flow
+    n1.loss.Dht_mixing: 'Wake mixing',
+    n1.loss.Dht_distortion: 'Exit distortion',
+    # Parasitic work: heats the flow without raising the total pressure
+    n1.loss.Dht_disk: 'Disk friction',
+    n1.loss.Dht_leakage: 'Tip leakage',
+    n1.loss.Dht_recirculation: 'Recirculation',
+}
+
 
 # +++ Inlet
 inlet = Inlet(
@@ -283,13 +363,13 @@ inlet = Inlet(
         n0.tot.Pressure: Quantity(14.696, 'psi'),
         n0.tot.Temperature: Quantity(518.67, 'degR'),
         n0.kin.FlowAngleAbs: Quantity(0.0, 'rad'),
-        n0.oth.TotMassFlow: DESIGN_MASSFLOW,
+        n0.oth.TotMassFlow: START_MASSFLOW,
         # n0.kin.MachThroat: 1.0,
     }
 )
 # +++ Shafts
 shaft = Shaft(
-    omega=Quantity(SPEEDS[-1], 'rpm'),
+    omega=Quantity(START_RPM, 'rpm'),
     is_constrained=True,
 )
 
@@ -309,7 +389,6 @@ impeller = BladeRow(
         n0.geo.Rhub: R_HUB,
         n0.geo.Rtip: R_TIP,
         n0.geo.MeridionalAngle: Quantity(0, 'deg'),
-        # n0.geo.ThroatArea: throat_area,
         # - Blade
         n0.geo.MetalAngle: angle_distr[NUM_SPAN // 2],
         n0.geo.MetalAngleHub: METAL_ANGLE[0],
@@ -318,8 +397,8 @@ impeller = BladeRow(
         # *** Node 1 ***
         # > Geometry
         n1.geo.MeridionalAngle: Quantity(90, 'deg'),
-        n1.geo.Rmid: Quantity(0.2159, 'm'),
-        n1.geo.Height: Quantity(0.01524, 'm'),
+        n1.geo.Rmid: R_OUT,
+        n1.geo.Height: H_OUT,
         n1.geo.MetalAngle: Quantity(-30, 'deg'),
         n1.geo.ThickByPitch: 0.02,
         n1.geo.MerChord: Quantity(0.133879895, 'm'),
@@ -354,40 +433,78 @@ impeller = BladeRow(
 # the metal angles and the axial chord
 impeller.remove_equation(MinimalCamberLine, (0, 1))
 
-# Up to the impeller exit rating station of the test (station 30), with the pinch
-vaneless_space = StanitzVanelessDiffuser(
-    'vaneless_space',
-    bound_cond={
-        n1.geo.Rmid: Quantity(9.108, 'inch'),
-        n1.geo.HeightRatio: 0.481 / 0.600,
-        # Wall skin friction, a typical value (not from the test)
-        n0.oth.DiffFricCoeff: 0.005,
-    },
-)
+diffuser_steps = [
+    StanitzVanelessDiffuser(
+        f'diffuser_{i}',
+        bound_cond={
+            n1.geo.Rmid: DIFF_R[i + 1],
+            n1.geo.HeightRatio: DIFF_H[i + 1] / DIFF_H[i],
+            n0.oth.DiffFricConst: DIFF_FRIC_CONST,
+            n0.geo.HydDiam: DIFF_HYD_DIAM,
+        },
+        extra_equations={DiffuserFrictionCoefficient(): 0},
+    )
+    for i in range(NUM_DIFF_STEPS)
+]
 
-ntw_hecc = ComponentNetwork(
+ntw = ComponentNetwork(
     fluid_settings=fluid_settings,
     inlet=inlet,
     backend=CasadiSystem(num_span=1),
-    components=[
-        impeller,
-        vaneless_space,
-    ],
+    components=[impeller, *diffuser_steps],
 )
+
+# Rating stations of the test: outlets of the diffuser steps ending at R_30, R_70
+STATION_NODES = {
+    st: NodeVariables(2 * (int(np.argmin(np.abs(DIFF_R - r)))) + 1)
+    for st, r in (('30', R_30), ('70', R_70))
+}
+n_out = STATION_NODES['70']
+
+
+def pressure_ratio(pt: OperatingPoint, station: str = '70'):
+    """Total-to-total, inlet to the rating station"""
+    return pt[STATION_NODES[station].tot.Pressure] / pt[n0.tot.Pressure]
+
+
+def temperature_rise_ratio(pt: OperatingPoint, station: str = '70'):
+    """(Tt - Tt0) / Tt0 at the rating station. The node temperature only holds
+    the Euler work: the rakes also see the parasitic work (ideal gas)"""
+    dht_ext = (
+        pt[n1.loss.Dht_disk] + pt[n1.loss.Dht_recirculation] + pt[n1.loss.Dht_leakage]
+    )
+    tt0 = pt[n0.tot.Temperature]
+    tt_out = pt[STATION_NODES[station].tot.Temperature] + dht_ext / CP_AIR
+    return (tt_out - tt0) / tt0
+
+
+def efficiency(pt: OperatingPoint, station: str = '70'):
+    """Total-to-total, inlet to the rating station (ideal gas)"""
+    return (pressure_ratio(pt, station) ** ((GAMMA - 1) / GAMMA) - 1) / (
+        temperature_rise_ratio(pt, station)
+    )
+
+
+def diffuser_loss(pt: OperatingPoint):
+    """Total enthalpy loss of the vaneless diffuser: ht1 - h(pt_out, s1)
+    (ideal gas)"""
+    pt_ratio = pt[n_out.tot.Pressure] / pt[n1.tot.Pressure]
+    return pt[n1.tot.Enthalpy] * (1 - pt_ratio ** ((GAMMA - 1) / GAMMA))
 
 
 # Overall efficiency
-ntw_hecc.system.add_equation(TotalTotalPressureRatio(), (0, 1))
-# ntw_hecc.system.add_equation(TotalTotalCompressionEfficiency(), (0, 3))
-ntw_hecc.system.add_spanwise_constants(n0.kin.V_mer, n0.geo.HDistr)
+ntw.system.add_equation(TotalTotalPressureRatio(), (0, 1))
+# ntw.system.add_equation(TotalTotalCompressionEfficiency(), (0, 3))
+ntw.system.add_spanwise_constants(n0.kin.V_mer, n0.geo.HDistr)
 impeller.set_spanwise_constant(n1.stc.Pressure)
-vaneless_space.set_spanwise_constant(n1.stc.Pressure)
-ntw_hecc.build()
+for step in diffuser_steps:
+    step.set_spanwise_constant(n1.stc.Pressure)
+ntw.build()
 
 
-x0 = ntw_hecc.system.get_guess(fallback=0.5)
-kn_hecc_is = ntw_hecc.system.get_boundary_conds()
-bnd_hecc_is = ntw_hecc.system.get_bounds(
+x0 = ntw.system.get_guess(fallback=0.5)
+kn_is = ntw.system.get_boundary_conds()
+bnd_is = ntw.system.get_bounds(
     custom_bounds=BOUNDS,
     ignore_defaults=False,
 )
@@ -395,7 +512,7 @@ bnd_hecc_is = ntw_hecc.system.get_bounds(
 # IPOPT is more robust, takes variable limits into account -> For 'bi-stable' solutions
 # KINSOL is faster, sometimes converges on problems where ipopt struggles
 
-rootfinder_hecc_is = ntw_hecc.system.make_rootfinder(
+rootfinder_is = ntw.system.make_rootfinder(
     'ipopt',
     opts={
         'error_on_fail': False,
@@ -404,28 +521,56 @@ rootfinder_hecc_is = ntw_hecc.system.make_rootfinder(
 )
 
 print('*** SOLVING SINGLE SPAN ISENTROPIC***')
-rtfn_kin = ntw_hecc.system.make_rootfinder('kinsol')
-solution_hecc_is = solve_root_problem(
-    rootfinder_hecc_is,
+rtfn_kin = ntw.system.make_rootfinder('kinsol')
+solution_is = solve_root_problem(
+    rootfinder_is,
     x0,
-    kn_hecc_is,
-    bnd_hecc_is,
+    kn_is,
+    bnd_is,
     suppress_output=False,
 )
-# solution_hecc_is = solve_root_problem(rtfn_kin, solution_hecc_is, kn_hecc_is)
-sol_is_dict = ntw_hecc.system.sol_to_dict(solution_hecc_is)
+# solution_is = solve_root_problem(rtfn_kin, solution_is, kn_is)
+sol_is_dict = ntw.system.sol_to_dict(solution_is)
 # globals().update(residual_debugger(OptimalIncidence(), [0], sol_is_dict))
+
+
+def seed_diffuser(sol: dict) -> dict:
+    """From the default guess the diffuser falls on its trivial root (zero
+    velocity): start it from the impeller exit state instead, with free vortex
+    swirl and continuity for the meridional velocity"""
+    seeded = dict(sol)
+    for var in sol:
+        if var.node < 2 or var.at_node(1) not in sol:
+            continue
+        i_rad = var.node // 2 - 1 + var.node % 2  # Position along DIFF_R
+        value = np.asarray(sol[var.at_node(1)], dtype=float)
+        if var == n0.kin.V_tan.at_node(var.node):
+            value = value * DIFF_R[0] / DIFF_R[i_rad]
+        elif var == n0.kin.V_mer.at_node(var.node):
+            value = value * DIFF_R[0] * DIFF_H[0] / (DIFF_R[i_rad] * DIFF_H[i_rad])
+        seeded[var] = value
+    return seeded
+
+
+solution_is = solve_root_problem(
+    rootfinder_is,
+    ntw.system.get_guess(seed_diffuser(sol_is_dict)),
+    kn_is,
+    bnd_is,
+    suppress_output=False,
+)
+sol_is_dict = ntw.system.sol_to_dict(solution_is)
 
 if RUN_MULTI:
     print('*** SOLVING MULTISPAN ISENTROPIC***')
     #  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -
-    ntw_hecc.system.num_span = NUM_SPAN
+    ntw.system.num_span = NUM_SPAN
     impeller.set_boundary_cond(n0.geo.MetalAngle, angle_distr)
     impeller.set_boundary_cond(n0.geo.BldThick, thick_distr)
 
-    ntw_hecc.build()
+    ntw.build()
     #  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -
-    rootfinder_hecc_multi = ntw_hecc.system.make_rootfinder(
+    rootfinder_multi = ntw.system.make_rootfinder(
         'ipopt',
         opts={
             'error_on_fail': False,
@@ -433,26 +578,26 @@ if RUN_MULTI:
             'ipopt.max_wall_time': 25,
         },
     )
-    rtfn_kin = ntw_hecc.system.make_rootfinder('kinsol')
-    x0_multi = ntw_hecc.system.get_guess(sol_is_dict)
-    kn_hecc_multi = ntw_hecc.system.get_boundary_conds()
-    bnd_hecc_multi = ntw_hecc.system.get_bounds()
-    solution_hecc_multi = solve_root_problem(
-        rootfinder_hecc_multi,
+    rtfn_kin = ntw.system.make_rootfinder('kinsol')
+    x0_multi = ntw.system.get_guess(sol_is_dict)
+    kn_multi = ntw.system.get_boundary_conds()
+    bnd_multi = ntw.system.get_bounds()
+    solution_multi = solve_root_problem(
+        rootfinder_multi,
         x0_multi,
-        kn_hecc_multi,
-        # bnd_hecc_multi,
+        kn_multi,
+        # bnd_multi,
         suppress_output=False,
     )
-    solution_hecc_multi = solve_root_problem(
-        rootfinder_hecc_multi,
+    solution_multi = solve_root_problem(
+        rootfinder_multi,
         x0_multi,
-        kn_hecc_multi,
-        # bnd_hecc_multi,
+        kn_multi,
+        # bnd_multi,
         suppress_output=False,
     )
 
-    sol_multi_dict = ntw_hecc.system.sol_to_dict(solution_hecc_multi)
+    sol_multi_dict = ntw.system.sol_to_dict(solution_multi)
 
     if ENABLE_LOSSES:
         print('*** SOLVING MULTISPAN WITH LOSSES***')
@@ -463,37 +608,37 @@ if RUN_MULTI:
         for eq, pos in EQS_WITH_LOSSES.items():
             impeller.add_equation(eq, pos)
 
-        ntw_hecc.system.add_equation(LossPicker(), (0, 1))
-        # ntw_hecc.system.add_equation(IsentropicLink(), (0, 1))
-        ntw_hecc.build()
+        ntw.system.add_equation(LossPicker(), (0, 1))
+        # ntw.system.add_equation(IsentropicLink(), (0, 1))
+        ntw.build()
 
-        rootfinder_hecc_loss = ntw_hecc.system.make_rootfinder(
+        rootfinder_loss = ntw.system.make_rootfinder(
             'ipopt',
             opts={'error_on_fail': False},
         )
-        rtfn_kin = ntw_hecc.system.make_rootfinder('kinsol')
-        rtfn_ip = ntw_hecc.system.make_rootfinder('ipopt')
-        x0_loss = ntw_hecc.system.get_guess(sol_multi_dict, fallback=0.9)
-        kn_loss = ntw_hecc.system.get_boundary_conds()
-        bnd_loss = ntw_hecc.system.get_bounds(custom_bounds=BOUNDS)
+        rtfn_kin = ntw.system.make_rootfinder('kinsol')
+        rtfn_ip = ntw.system.make_rootfinder('ipopt')
+        x0_loss = ntw.system.get_guess(sol_multi_dict, fallback=0.9)
+        kn_loss = ntw.system.get_boundary_conds()
+        bnd_loss = ntw.system.get_bounds(custom_bounds=BOUNDS)
         solution_loss = solve_root_problem(
-            rootfinder_hecc_loss,
+            rootfinder_loss,
             x0_loss,
             kn_loss,
             # bnd_loss,
             suppress_output=False,
         )
-        sol_loss_dict = ntw_hecc.system.sol_to_dict(solution_loss)
+        sol_loss_dict = ntw.system.sol_to_dict(solution_loss)
 
         for LOSS_FACTOR in LOSS_RAMP:  # noqa: B007 (read by LossPicker)
-            ntw_hecc.build()
-            rtfn_kin = ntw_hecc.system.make_rootfinder('kinsol')
+            ntw.build()
+            rtfn_kin = ntw.system.make_rootfinder('kinsol')
             solution_loss = solve_root_problem(
                 rtfn_kin,
-                ntw_hecc.system.get_guess(sol_loss_dict),
-                ntw_hecc.system.get_boundary_conds(),
+                ntw.system.get_guess(sol_loss_dict),
+                ntw.system.get_boundary_conds(),
             )
-            sol_loss_dict = ntw_hecc.system.sol_to_dict(solution_loss)
+            sol_loss_dict = ntw.system.sol_to_dict(solution_loss)
 
         #  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -  -
 
@@ -576,331 +721,165 @@ if RUN_MULTI:
         #     plt.close(fig)
 
     if RUN_SPEEDLINES:
-        speed_lines = {
-            rpm * 2 * np.pi / 60: np.linspace(*k, SPDL_PTS)
-            for rpm, k in SPEED_LINES.items()
+
+        def accept(pt: OperatingPoint) -> bool:
+            """Discard the spurious roots"""
+            return pressure_ratio(pt) <= 8 and 0.8 <= pt.avg(n1.ndim.EtaTT) <= 1.0
+
+        map_start = {
+            'guess': sol_loss_dict,
+            'start_massflow': START_MASSFLOW,
+            'start_rpm': START_RPM,
         }
 
-        omega_idx = list(ntw_hecc.system.data.boun_cond.keys()).index(n1.kin.Omega)
-        omega_scl = ntw_hecc.system.constraints_scaling[omega_idx]
+        if CALIBRATE_SLIP:
+            print('*** CALIBRATING THE SLIP FACTOR AT THE DESIGN POINT ***')
+            # March the Wiesner model to the design point, along the speedlines
+            # from the starting one
+            to_design = compute_speedlines(
+                ntw,
+                impeller,
+                {
+                    rpm: np.linspace(lims[0], DESIGN_MASSFLOW, 8)
+                    for rpm, lims in SPEED_LINES.items()
+                    if rpm >= START_RPM
+                },
+                **map_start,
+                accept=accept,
+            )
+            design_pt = to_design[HECC_DESIGN_RPM].points[-1]
+            if design_pt is None:
+                raise RuntimeError('The Wiesner model does not reach the design point')
+            slip_wiesner = design_pt.avg(n1.oth.SlipFactor)
 
-        mf_idx = list(ntw_hecc.system.data.boun_cond.keys()).index(n0.oth.TotMassFlow)
-        mf_scl = ntw_hecc.system.constraints_scaling[mf_idx]
+            # Same impeller with the slip factor as a boundary condition
+            impeller.remove_equation(WiesnerSlip, (0, 1))
+            impeller.add_equation(FixedSlip(), 1)
+            impeller.set_boundary_cond(n1.oth.SlipFactor, slip_wiesner)
+            ntw.build()
+
+            def design_ttr30(slip: float) -> tuple[OperatingPoint, float]:
+                pt = compute_speedlines(
+                    ntw,
+                    impeller,
+                    {HECC_DESIGN_RPM: [DESIGN_MASSFLOW]},
+                    guess=design_pt.data,
+                    start_rpm=HECC_DESIGN_RPM,
+                    boundary_conds={HECC_DESIGN_RPM: {n1.oth.SlipFactor: slip}},
+                )[HECC_DESIGN_RPM].points[0]
+                if pt is None:
+                    raise RuntimeError(f'No design point with slip factor {slip:.4f}')
+                return pt, float(np.average(temperature_rise_ratio(pt, '30')))
+
+            # Secant iterations on TTR30 - TTR30_DESIGN
+            slips = [slip_wiesner, slip_wiesner - 0.01]
+            errs = []
+            for slip in slips:
+                design_pt, ttr30 = design_ttr30(slip)
+                errs.append(ttr30 - TTR30_DESIGN)
+            while abs(errs[-1]) > 1e-5:
+                slip = slips[-1] - errs[-1] * (slips[-1] - slips[-2]) / (
+                    errs[-1] - errs[-2]
+                )
+                design_pt, ttr30 = design_ttr30(slip)
+                slips.append(slip)
+                errs.append(ttr30 - TTR30_DESIGN)
+            slip_calibrated = slips[-1]
+            print(
+                f'Slip factor: Wiesner {slip_wiesner:.4f}, '
+                f'calibrated {slip_calibrated:.4f} '
+                f'(TTR30 = {TTR30_DESIGN:.4f} at {DESIGN_MASSFLOW:.3f} kg/s)'
+            )
+
+            impeller.set_boundary_cond(n1.oth.SlipFactor, slip_calibrated)
+            ntw.build()
+            map_start = {
+                'guess': design_pt.solution,
+                'start_massflow': DESIGN_MASSFLOW,
+                'start_rpm': HECC_DESIGN_RPM,
+            }
 
         print('*** RUNNING SPEEDLINES ***')
+        pmap = compute_speedlines(
+            ntw,
+            impeller,
+            {rpm: np.linspace(*lims, SPDL_PTS) for rpm, lims in SPEED_LINES.items()},
+            **map_start,
+            accept=accept,
+        )
+        print(pmap.summary())
 
-        # Find indices for loss components (active ones from LossPicker)
-        loss_specs = [
-            # Int
-            n1.loss.Dht_skin,
-            n1.loss.Dht_incidence,
-            n1.loss.Dht_diffusion,
-            n1.loss.Dht_mixing,
-            n1.loss.Dht_loading,
-            n1.loss.Dht_hubshroud,
-            n1.loss.Dht_distortion,
-            n1.loss.Dht_clearance,
-            n1.loss.Dht_supercrit,
-            # Ext
-            n1.loss.Dht_disk,
-            n1.loss.Dht_leakage,
-            n1.loss.Dht_recirculation,
-            n1.loss.Dht_choking,
-        ]
-        loss_indices = {}
-        loss_scales = {}
-        for loss_name in loss_specs:
-            try:
-                idx = ntw_hecc.system.data.free_args.index(loss_name)
-                loss_indices[loss_name] = idx
-                loss_scales[loss_name] = ntw_hecc.system.free_args_scaling[idx]
-            except ValueError:
-                # Loss variable might not be in free_args (could be pinned)
-                pass
-
-        fig, axs = plt.subplots(1, 2, figsize=(12, 7))
-        loss_data_by_speed = {}  # Store losses for stackplot
-        computed_speedline_data = {}  # Store computed results for comparison
-        previous_line = []  # Converged solutions of the last speedline
-
-        sol = ntw_hecc.system.get_guess(sol_loss_dict)
-        kn = ntw_hecc.system.get_boundary_conds()
-        # From the design speed downwards, each line starts from the one above
-        for omega, massflows in reversed(speed_lines.items()):
-            current_line = []
-            pratios = []
-            ttratio = []
-            losses_dict = {name: [] for name in loss_indices.keys()}
-            converged_count = 0
-            kn[omega_idx] = np.array([omega / omega_scl])
-            # Step outwards from the design massflow, so that every solve starts
-            # from a neighbouring point
-            order = np.argsort(np.abs(massflows - DESIGN_MASSFLOW))
-            for mf in massflows[order]:
-                kn[mf_idx] = np.array([mf / mf_scl])
-
-                # Start from the closest mass flow of this speedline,
-                # or of the previous one while this one has no solution yet
-                seeds = current_line or previous_line
-                if seeds:
-                    sol = min(seeds, key=lambda seed: abs(mf - seed[0]))[1].copy()
-
-                try:
-                    sol = solve_root_problem(rtfn_kin, sol, kn, suppress_output=False)
-
-                    sol_dict = ntw_hecc.system.sol_to_dict(sol)
-
-                    # At station 30 (node 3), as the test data
-                    pr = np.average(
-                        sol_dict[n3.tot.Pressure] / sol_dict[n0.tot.Pressure]
-                    )
-                    # The node temperature only holds the Euler work: the rakes
-                    # also see the parasitic work (ideal gas)
-                    dht_ext = (
-                        sol_dict[n1.loss.Dht_disk]
-                        + sol_dict[n1.loss.Dht_leakage]
-                        + sol_dict[n1.loss.Dht_recirculation]
-                    )
-                    ttr = np.average(
-                        (
-                            sol_dict[n3.tot.Temperature]
-                            + dht_ext / CP_AIR
-                            - sol_dict[n0.tot.Temperature]
-                        )
-                        / sol_dict[n0.tot.Temperature]
-                    )
-                    eta = np.average(sol_dict[n1.ndim.EtaTT])  # Impeller
-
-                    if pr > 8 or eta > 1.0 or eta < 0.8:
-                        raise RuntimeError  # Discard fake solutions
-
-                    pratios.append(pr)
-                    ttratio.append(ttr)
-
-                    # Store converged solution
-                    current_line.append((mf, sol.copy()))
-
-                    # Calculate specific work for normalization from nodes
-                    work = np.mean(sol_dict[n1.tot.Enthalpy]) - np.mean(
-                        sol_dict[n0.tot.Enthalpy]
-                    )
-
-                    # Extract loss values normalized by work
-                    for loss_name, idx in loss_indices.items():
-                        loss_val = sol[idx][0] * loss_scales[loss_name]
-                        normalized_loss = (
-                            loss_val / 1000
-                        )  # / work if work > 0 else np.nan
-                        losses_dict[loss_name].append(normalized_loss)
-
-                    converged_count += 1
-                except Exception:
-                    # raise e from e
-                    logger.warning(
-                        f'Convergence failed at mf={mf:.3f} kg/s, '
-                        f'omega={omega * 60 / (2 * np.pi):.0f} RPM'
-                    )
-                    pratios.append(np.nan)
-                    ttratio.append(np.nan)
-                    for loss_name in loss_indices.keys():
-                        losses_dict[loss_name].append(np.nan)
-
-            previous_line = current_line or previous_line
-
-            # Back to increasing massflow
-            unsort = np.argsort(order)
-            pratios = [pratios[i] for i in unsort]
-            ttratio = [ttratio[i] for i in unsort]
-            losses_dict = {k: [v[i] for i in unsort] for k, v in losses_dict.items()}
-
-            print(
-                f'Speed {omega:.0f} RPM:'
-                f' {converged_count}/{len(massflows)} points converged'
-            )
-            print(
-                f'  Pressure ratios:'
-                f' {[f"{pr:.4f}" if not np.isnan(pr) else "nan" for pr in pratios]}'
-            )
-            rpm = omega / 2 / np.pi * 60
-
-            # Store loss data for this speedline
-            loss_data_by_speed[rpm] = {
-                'massflows': massflows,
-                'losses': losses_dict,
-            }
-
-            # Store only converged points in computed speedline data
-            converged_mask = [not np.isnan(pr) for pr in pratios]
-            converged_mf = [mf for mf, conv in zip(massflows, converged_mask) if conv]
-            converged_pr = [
-                float(pr) for pr, conv in zip(pratios, converged_mask) if conv
-            ]
-            converged_ttr = [
-                float(ttr) for ttr, conv in zip(ttratio, converged_mask) if conv
-            ]
-
-            computed_speedline_data[f'{rpm:.0f}'] = {
-                'massflows': converged_mf,
-                'pratios': converged_pr,
-                'ttratio': converged_ttr,
-            }
-
-            # `rpm` went through a unit conversion: match the experimental speed
-            exp_rpm = min(EXP_DATA, key=lambda x: abs(x - rpm))
-            exp = EXP_DATA[exp_rpm]
-
-            for ax, key, computed in zip(
-                axs, ('pratios', 'ttratios'), (pratios, ttratio)
+        fig, axs = plt.subplots(2, 2, figsize=(13, 10), sharex=True)
+        for row, station in enumerate(STATIONS):
+            for ax, func, key, title in (
+                (axs[row, 0], pressure_ratio, 'TPR', 'Total pressure ratio'),
+                (
+                    axs[row, 1],
+                    temperature_rise_ratio,
+                    'TTR',
+                    'Temperature rise ratio',
+                ),
             ):
-                (line,) = ax.plot(
-                    massflows,
-                    computed,
-                    label=f'{exp_rpm:.0f} RPM',
-                    linewidth=2,
+                plot_speedlines(
+                    ax,
+                    pmap,
+                    lambda pt, func=func, station=station: func(pt, station),
+                    experimental={
+                        rpm: (exp['massflows'], exp[key + station])
+                        for rpm, exp in EXP_DATA.items()
+                    },
+                    label=lambda rpm: f'{rpm / HECC_DESIGN_RPM:.0%}',
                 )
-                ax.plot(
-                    exp['massflows'],
-                    exp[key],
-                    label=f'{exp_rpm:.0f} RPM (exp.)',
-                    linestyle='none',
-                    marker='s',
-                    markersize=8,
-                    markerfacecolor='none',
-                    color=line.get_color(),
-                )
+                ax.set_ylabel(f'{key}{station} [−]')
+                ax.set_title(f'Station {station}: {title}', fontweight='bold')
+                ax.grid(True, alpha=0.3)
+        for ax in axs[-1]:
+            ax.set_xlabel('Mass flow [kg/s]')
+        axs[-1, 0].legend(loc='lower left', ncol=2, fontsize=8)
+        fig.tight_layout()
 
-        # Pressure ratio vs mass flow
-        axs[0].set_xlabel(
-            'Mass flow [kg/s]',
-        )
-        axs[0].set_ylabel(
-            'Pressure ratio [−]',
-        )
-        axs[0].set_title('Compressor Map: Pressure Ratio', fontweight='bold')
-        axs[0].legend(loc='best')
-        axs[0].grid(True, alpha=0.3)
+        # Loss breakdown along the design speedline
+        design_line = pmap[SPEEDS[-1]]
+        if design_line.num_converged:
+            fig_loss, ax_loss = plt.subplots(figsize=(11, 7))
+            plot_loss_breakdown(ax_loss, design_line, LOSS_LABELS)
+            ax_loss.set_xlabel(r'$\dot{m}$ [kg/s]', fontsize=20)
+            ax_loss.set_ylabel(r'$\Delta h_{t,\mathrm{loss}}$ [kJ/kg]', fontsize=20)
+            ax_loss.set_title(
+                'Impeller losses, Aungier (1995), design speed', fontweight='bold'
+            )
+            # Legend in the stacking order, top of the stack first
+            handles, labels = ax_loss.get_legend_handles_labels()
+            ax_loss.legend(
+                handles[::-1],
+                labels[::-1],
+                loc='center left',
+                bbox_to_anchor=(1.01, 0.5),
+                fontsize=11,
+            )
+            ax_loss.grid(True, alpha=0.3, linestyle='--')
+            ax_loss.tick_params(axis='both', labelsize=18)
+            fig_loss.tight_layout()
 
-        axs[0].legend(loc='best')
-        axs[0].grid(True, alpha=0.3)
+        # Vaneless diffuser loss, separate from the impeller losses (station 70)
+        fig_diff, ax_diff = plt.subplots(figsize=(9, 7))
+        plot_speedlines(
+            ax_diff,
+            pmap,
+            lambda pt: diffuser_loss(pt) * 1e-3,
+            label=lambda rpm: f'{rpm / HECC_DESIGN_RPM:.0%}',
+        )
+        ax_diff.set_xlabel(r'$\dot{m}$ [kg/s]')
+        ax_diff.set_ylabel(r'$\Delta h_{t,\mathrm{diffuser}}$ [kJ/kg]')
+        ax_diff.set_title('Vaneless diffuser loss, impeller exit to station 70')
+        ax_diff.legend()
+        ax_diff.grid(True, alpha=0.3, linestyle='--')
+        fig_diff.tight_layout()
 
-        # Temperature rise ratio vs mass flow
-        axs[1].set_xlabel(
-            'Mass flow [kg/s]',
-        )
-        axs[1].set_ylabel(
-            'Total temperature rise ratio [−]',
-        )
-        axs[1].set_title(
-            'Compressor Map: Temperature Rise',
-            fontweight='bold',
-        )
-        axs[1].legend(loc='best')
-        axs[1].grid(True, alpha=0.3)
-
-        plt.tight_layout()
         if SHOW_PLOTS:
             plt.show()
         else:
-            print('Speedline performance plots generated (not shown)')
-            plt.close(fig)
-
-        # Create dedicated plot for 21k speedline (if converged)
-        design_rpm = SPEEDS[-1]
-        design_rpm_str = f'{design_rpm:.0f}'
-
-        # Check if design speedline converged
-        if design_rpm_str in computed_speedline_data:
-            design_data = computed_speedline_data[design_rpm_str]
-            # Check if any points converged
-            if design_data['ttratio']:
-                fig_21k, ax_21k = plt.subplots(figsize=(9, 7))
-
-                closest_rpm = min(
-                    loss_data_by_speed.keys(), key=lambda x: abs(x - design_rpm)
-                )
-                data_21k = loss_data_by_speed[closest_rpm]
-                massflows_21k = data_21k['massflows']
-                losses_21k = data_21k['losses']
-
-                # Prepare data for stackplot
-                loss_values_21k = []
-                loss_labels_21k = []
-
-                # Filter out non-converged points (where losses are NaN)
-                first_loss_name = list(loss_indices.keys())[0]
-                first_loss = np.array(losses_21k[first_loss_name])
-                converged_mask = ~np.isnan(first_loss)
-                massflows_21k_filtered = massflows_21k[converged_mask]
-
-                NAMES = {
-                    'skin': 'Skin friction',
-                    'incidence': 'Incidence',
-                    'diffusion': 'Entrance diffusion',
-                    'mixing': 'Wake mixing',
-                    'loading': 'Blade loading',
-                    'hubshroud': 'Hub-to-shroud',
-                    'distortion': 'Distortion',
-                    'clearance': 'Tip clearance',
-                    'chk': 'Choking',
-                    'supercrit': 'Supercritical',
-                    'disk': 'Disk friction',
-                    'leakage': 'Leakage',
-                    'recirculation': 'Recirculation',
-                }
-                for loss_name in loss_indices.keys():
-                    loss_array = np.array(losses_21k[loss_name])
-                    loss_array_filtered = loss_array[converged_mask]
-                    loss_array_scaled = loss_array_filtered
-                    loss_values_21k.append(loss_array_filtered)
-                    label = loss_name.symbol.replace('dht_', '').replace('1', '')
-                    label = NAMES[label]
-                    loss_labels_21k.append(label)
-
-                # Generate colors from colormap
-                try:
-                    colormap = plt.get_cmap('tab20')
-                except Exception:
-                    colormap = plt.get_cmap('viridis')
-
-                stackplot_colors = colormap(np.linspace(0, 1, len(loss_labels_21k)))
-
-                # Create stackplot with enhanced styling
-                ax_21k.stackplot(
-                    massflows_21k_filtered,
-                    *loss_values_21k,
-                    labels=loss_labels_21k,
-                    colors=stackplot_colors,
-                    alpha=0.95,
-                )
-                ax_21k.set_xlabel(
-                    r'$\dot{m}$ [kg/s]',
-                    fontsize=24,
-                )
-                ax_21k.set_ylabel(
-                    r'$\Delta h_{t,\mathrm{loss}}$ [kJ/kg]',
-                    fontsize=24,
-                )
-                # ax_21k.set_title(
-                #     f'Loss Breakdown vs Mass Flow: {design_rpm:.0f} RPM (Des. Point)',
-                #
-                #     fontweight='bold',
-                # )
-                ax_21k.legend(loc='upper center', framealpha=0.5)
-                ax_21k.grid(True, alpha=0.3, linestyle='--')
-                ax_21k.tick_params(axis='both', labelsize=22)
-
-                fig_21k.tight_layout()
-
-                if SHOW_PLOTS:
-                    plt.show()
-                else:
-                    print('Design speedline loss plot generated (not shown)')
-                    plt.close(fig_21k)
-            else:
-                print(
-                    f'Design speedline ({design_rpm:.0f} RPM) did not converge'
-                    f', skipping plot'
-                )
+            plt.close('all')
 
     # ---------------- PLOT ---------------------
     if RUN_PLOTS and not RUN_SPEEDLINES:
