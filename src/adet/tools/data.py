@@ -30,6 +30,64 @@ def hecc_speedline_data(perc_speed: float, rtol: float = 0.01) -> DataFrame:
     return data[mask].reset_index(drop=True)
 
 
+HECC_VANELESS_FILE = FILE.parent / 'HECC_vaneless_BaselineMetalInlet.csv'
+
+
+def hecc_vaneless_data() -> dict[int, DataFrame]:
+    """Return the speedlines of the HECC with the vaneless diffuser, baseline
+    metal inlet, as used in the TurboSim validation (TU Delft).
+
+    One table per speed in rpm, sorted by mass flow: `MDOT` [kg/s], `PRTT`
+    total-to-total pressure ratio and `ETA` efficiency at the vaneless diffuser
+    outlet (R3 / R2 = 1.415). TurboSim compares `ETA` with its total-to-total
+    efficiency, its digitisation script labels it as polytropic.
+    """
+    data = read_csv(HECC_VANELESS_FILE)
+    return {
+        int(rpm): group.sort_values('MDOT').reset_index(drop=True)
+        for rpm, group in data.groupby('RPM')
+    }
+
+
+HECC_CFD_SPEEDS = (0.90, 0.95, 1.00)
+
+
+def hecc_cfd_data(perc_speed: float) -> DataFrame:
+    """Return the CFD speedline of the HECC with the vaneless diffuser at
+    `perc_speed` (fraction of the design corrected speed), sorted by mass flow.
+
+    Steady RANS single passage (ADS Code Leo) of Robles Vega et al. (2024),
+    "NASA HECC Geometry and Performance Review Part 1". Inlet at 101325 Pa and
+    288.15 K, so the mass flow `MDOT` [kg/s] is also the corrected one. The
+    impeller quantities (`PR_IMP`, `TR_IMP`, `ETA_IMP`, total-to-total) are at
+    the passage outflow, the impeller exit rating station (3 in the paper, 30
+    in the test data, R = 9.108 in); the stage ones (`PR_STAGE`, `TR_STAGE`,
+    `ETA_STAGE`) at the outlet of the exit duct.
+    """
+    path = (
+        FILE.parent
+        / f'HECC_vaneless_CFD_RoblesVega2024_{round(perc_speed * 100)}pct.csv'
+    )
+    if not path.exists():
+        raise ValueError(
+            f'No CFD data for speedline at {perc_speed:.0%} of design speed'
+        )
+
+    data = read_csv(path)
+    data = data.rename(
+        columns={
+            'Mass Flow Avg': 'MDOT',
+            'Impeller PRtt': 'PR_IMP',
+            'Full stage PRtt': 'PR_STAGE',
+            'Impeller TRtt': 'TR_IMP',
+            'Full Stage TRtt': 'TR_STAGE',
+            'Impeller ETAtt': 'ETA_IMP',
+            'Full Stage ETAtt': 'ETA_STAGE',
+        }
+    )
+    return data.sort_values('MDOT').reset_index(drop=True)
+
+
 def eckardt_speedline_data(rotor: str, gamma: float = 1.4) -> dict[int, DataFrame]:
     """Return the measured speedlines of Eckardt impeller `rotor` ('O' or 'A').
 
