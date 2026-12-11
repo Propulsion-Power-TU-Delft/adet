@@ -376,8 +376,8 @@ class RecirculationOh(LossModel):
             - w_ratio
             + rc_coeff1
             * (work / u1**2)
-            * (1 / w_ratio)
-            * (((n_bl_eff1 / np.pi) * (1 - r_ratio)) + (2 * r_ratio)) ** (-1)
+            * w_ratio
+            / ((n_bl_eff1 / np.pi) * (1 - r_ratio) + 2 * r_ratio)
         )
         dht = 8e-5 * np.sinh(3.5 * alpha1**3) * (diff_fact * u1) ** 2
 
