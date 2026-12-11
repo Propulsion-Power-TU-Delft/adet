@@ -335,16 +335,22 @@ def plot_speedlines(
     experimental: Mapping[float, tuple[ArrayLike, ArrayLike]] | None = None,
     label: Callable[[float], str] = lambda rpm: f'{rpm:.0f} rpm',
     cfd: Mapping[float, tuple[ArrayLike, ArrayLike]] | None = None,
+    colors: Mapping[float, Any] | None = None,
     **line_kw,
 ):
     """One line per speed of ``func`` (a variable or a function of the point)
     against the mass flow, with the experimental ``rpm -> (massflows, values)``
     as hollow markers of the same color, and the ``cfd`` ones, given in the
-    same form, as filled triangles"""
+    same form, as filled triangles. ``colors`` maps each speed [rpm] to its
+    color, defaulting to the axes color cycle"""
     line_kw = {'linewidth': 2, **line_kw}
     for line in pmap:
         values = line.get(func) if isinstance(func, VarSpec) else line.evaluate(func)
-        (artist,) = ax.plot(line.massflow, values, label=label(line.rpm), **line_kw)
+        color = _lookup(colors or {}, line.rpm)
+        color_kw = {} if isinstance(color, Mapping) else {'color': color}
+        (artist,) = ax.plot(
+            line.massflow, values, label=label(line.rpm), **color_kw, **line_kw
+        )
 
         for data, tag, marker_kw in (
             (experimental, 'exp.', {'marker': 's', 'markerfacecolor': 'none'}),
@@ -371,13 +377,20 @@ def plot_loss_breakdown(
     losses: Mapping[VarSpec, str],
     scale: float = 1e-3,
     cmap: str = 'tab20',
+    colors: Sequence[Any] | None = None,
+    **stack_kw,
 ):
     """Stacked losses (variable or function of the point -> label) along a
-    speedline, in kJ/kg by default"""
+    speedline, in kJ/kg by default. ``colors``, one per loss in the order of
+    ``losses``, overrides ``cmap``"""
     import matplotlib.pyplot as plt
 
     mask = line.converged
-    colors = plt.get_cmap(cmap)(np.linspace(0, 1, len(losses)))
+    if colors is None:
+        colors = plt.get_cmap(cmap)(np.linspace(0, 1, len(losses)))
+    elif len(colors) != len(losses):
+        raise ValueError(f'{len(colors)} colors for {len(losses)} losses')
+    stack_kw = {'alpha': 0.95, **stack_kw}
     ax.stackplot(
         line.massflow[mask],
         *(
@@ -387,5 +400,5 @@ def plot_loss_breakdown(
         ),
         labels=list(losses.values()),
         colors=colors,
-        alpha=0.95,
+        **stack_kw,
     )

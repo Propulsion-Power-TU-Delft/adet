@@ -101,7 +101,7 @@ setup_mpl(
 
 ENABLE_LOSSES = True
 RUN_SPEEDLINES = True
-SPDL_PTS = 40  # Number of speedline points
+SPDL_PTS = 200  # Number of speedline points
 SHOW_PLOTS = True  # non-interactive testing
 
 # +++ Fluid settings
@@ -444,6 +444,15 @@ def efficiency(pt: OperatingPoint):
     )
 
 
+# +++ Plot palette: categorical slots in fixed order (validated adjacent-pair CVD
+# separation), assigned to the speeds in ascending order and to the internal
+# losses in stack order. The parasitic losses, a 7th-9th series, are a separate
+# group in neutral grays instead of extra hues
+PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17']
+PARASITIC_GRAYS = ['#5c5c5c', '#8f8f8f', '#c2c2c2']
+SURFACE = '#ffffff'  # Gap between the stacked losses
+SPEED_COLORS = dict(zip(SPEEDS, PALETTE))
+
 LOSS_LABELS = {
     n1.loss.Dht_skin: 'Skin friction',
     n1.loss.Dht_incidence: 'Incidence',
@@ -455,6 +464,7 @@ LOSS_LABELS = {
     n1.loss.Dht_recirculation: 'Recirculation',
     n1.loss.Dht_leakage: 'Leakage',
 }
+LOSS_COLORS = dict(zip(LOSS_LABELS, PALETTE + PARASITIC_GRAYS))
 
 
 # +++ Isentropic impeller
@@ -576,6 +586,7 @@ if RUN_SPEEDLINES:
             },
             cfd={rpm: (res['massflows'], res[key]) for rpm, res in CFD_DATA.items()},
             label=lambda rpm: f'{rpm / HECC_DESIGN_RPM:.0%}',
+            colors=SPEED_COLORS,
         )
         ax.set_xlabel('Mass flow [kg/s]')
         ax.set_ylabel(f'{key} [−]')
@@ -601,7 +612,15 @@ if RUN_SPEEDLINES:
     design_line = pmap[SPEEDS[-1]]
     if design_line.num_converged:
         fig_loss, ax_loss = plt.subplots(figsize=(9, 7))
-        plot_loss_breakdown(ax_loss, design_line, LOSS_LABELS)
+        plot_loss_breakdown(
+            ax_loss,
+            design_line,
+            LOSS_LABELS,
+            colors=[LOSS_COLORS[spec] for spec in LOSS_LABELS],
+            alpha=1.0,
+            edgecolor=SURFACE,
+            linewidth=1.5,
+        )
         ax_loss.set_xlabel(r'$\dot{m}$ [kg/s]', fontsize=24)
         ax_loss.set_ylabel(r'$\Delta h_{t,\mathrm{loss}}$ [kJ/kg]', fontsize=24)
         ax_loss.legend(loc='upper left', framealpha=0.5)
