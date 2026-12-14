@@ -176,6 +176,7 @@ class Losses(VariableEnum):
     Ds_endwall = VarSpec('ds_endwall', 'J / kg / K', guess=1.0, bounds=(0.0, 500.0))
     Ds_incidence = VarSpec('ds_incidence', 'J / kg / K')
     Ds_secondary = VarSpec('ds_secondary', 'J / kg / K')
+    Ds_wetness = VarSpec('ds_wetness', 'J / kg / K', guess=1.0)
     Ds_total = VarSpec('ds_total', 'J / kg / K')
     Ds_main = VarSpec('ds_main', 'J / kg / K')
 
