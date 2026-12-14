@@ -144,12 +144,23 @@ def thermo_deriv(eos: EmbeddedEos, arg0, arg1, wrt: Literal[0, 1]):
 
         return [qty / args[wrt] for qty in out_qties]
     else:
-        # For casadi symbolics
-        # This is very cryptic and mysterious
-        eos_func = cast(cs.Function, eos.callable)
-        eos_value = (eos(arg0, arg1),)
-        jacobian = eos_func.jacobian()(arg0, arg1, *eos_value)
-        return [cs.diag(jacobian[wrt + 2 * i]) for i in range(eos_func.n_out())]
+        # For casadi symbolics. ``Function.jacobian()`` takes the nominal
+        # inputs followed by the nominal outputs, and returns one block per
+        # (output, input) pair, ordered output-major: d out_i / d in_j is
+        # block ``j + n_in * i``.
+        # Compositional fluids bind their EoS to the node composition
+        # (``assemblers._CompositionBoundEos``: ``func`` plus extra
+        # ``composition`` inputs after the two thermodynamic ones), so unwrap
+        # it and pass the composition along.
+        bound = eos.callable
+        eos_func = cast(cs.Function, getattr(bound, 'func', bound))
+        inputs = [arg0, arg1, *getattr(bound, 'composition', ())]
+        eos_value = eos_func(*inputs)
+        if not isinstance(eos_value, (tuple, list)):
+            eos_value = (eos_value,)
+        jacobian = eos_func.jacobian()(*inputs, *eos_value)
+        n_in = eos_func.n_in()
+        return [cs.diag(jacobian[wrt + n_in * i]) for i in range(eos_func.n_out())]
 
 
 def thermo_fwd_fd(eos: CasadiEos, arg0, arg1, wrt: Literal[0, 1]):
