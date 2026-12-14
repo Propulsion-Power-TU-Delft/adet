@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from adet.constants import COOLPROP_NAMES_MAP
-from adet.fluid.ideal_eos import AnalyticalFluidState
+from adet.fluid.algebraic_eos import AlgebraicFluidState
+from adet.fluid.compositional import CompositionalFluid
 from adet.tools.coolprop_utils import pair_id_from_tuple
 from adet.varspec import VarSpec
 
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class FluidSettings:
-    fluid_state: Any | AnalyticalFluidState
+    fluid_state: Any | AlgebraicFluidState
     update_variables: tuple[VarSpec, ...] = ()
     update_length: int = 2
 
@@ -26,6 +27,13 @@ class FluidSettings:
             )
         )
         self.update_variables = tuple(sp.Glob for sp in sorted_upd)
+
+    @property
+    def composition_variables(self) -> tuple[VarSpec, ...]:
+        """Node composition variables (empty for pure fluids)."""
+        if isinstance(self.fluid_state, CompositionalFluid):
+            return tuple(self.fluid_state.composition_variables)
+        return ()
 
     @property
     def input_pair(self) -> int:

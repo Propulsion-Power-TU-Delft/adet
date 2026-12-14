@@ -9,7 +9,12 @@ from adet.components import BaseComponent
 from adet.components.blade_row import BladeRow
 from adet.components.connections import Inlet, Shaft
 from adet.constants import AdetArray
-from adet.equations.base_equation import MeridionalGeom
+from adet.equations.base_equation import (
+    CompositionModel,
+    MeridionalGeom,
+    UniqueEquation,
+)
+from adet.equations.condensation import FrozenComposition
 from adet.equations.fundamental import (
     Kinematics,
     MassAreaRelation,
@@ -89,6 +94,7 @@ class ComponentNetwork(Generic[T]):
         self._dispatch_components(components)
         self._link_components()
         self._link_shafts()
+        self._link_composition()
 
     def _dispatch_components(self, components: Sequence[BaseComponent]):
         for comp in components:
@@ -131,10 +137,25 @@ class ComponentNetwork(Generic[T]):
                 abs_spec = spec.at_node(abs_idx)
                 self.system.add_spanwise_constants(abs_spec)
 
+    def _component_defines(self, node_idx: int, family: type) -> bool:
+        """Whether the component owning ``node_idx`` already declares an equation
+        of ``family`` on that node (e.g. a user-supplied ``Kinematics``)"""
+        comp = self.components[node_idx // 2]
+        rel_node = node_idx % 2
+        return any(
+            isinstance(eq, family) and rel_node in ensure_tuple(pos)
+            for eq, pos in comp._equations.items()
+        )
+
     def _add_single_node_eqs(self, comp_stack_length: int):
         for node_idx in range(2 * comp_stack_length):
             # Single node relationships, make instances!
             for eq in _SINGLE_NODE_EQUATIONS:
+                # A unique equation family declared by the component on this node
+                # supersedes the default one, so the default is not added
+                family = eq.__base__ if issubclass(eq, UniqueEquation) else None
+                if family is not None and self._component_defines(node_idx, family):
+                    continue
                 self.system.add_equation(eq(), node_idx)
 
     def _link_components(self):
@@ -204,6 +225,29 @@ class ComponentNetwork(Generic[T]):
             linked_omegas = tuple(omega_genspec.at_node(n) for n in nodes)
             if len(linked_omegas) > 1:
                 self.system.add_equalities(linked_omegas)
+
+    def _link_composition(self):
+        """
+        Compositional fluids: close the composition of every component with
+        ``FrozenComposition`` unless the component defines its own
+        ``CompositionModel``, and carry it across the component joints.
+        """
+        comp_vars = self.system.fluid_settings.composition_variables
+        if not comp_vars:
+            return
+
+        for comp in self.components:
+            inl_idx, out_idx = self._get_abs_indices(comp)
+            if not any(isinstance(eq, CompositionModel) for eq in comp._equations):
+                self.system.add_equation(FrozenComposition(), (inl_idx, out_idx))
+
+        for prev_comp, next_comp in zip(self.components[:-1], self.components[1:]):
+            _, out_idx = self._get_abs_indices(prev_comp)
+            inl_idx, _ = self._get_abs_indices(next_comp)
+            for spec in comp_vars:
+                self.system.add_equalities(
+                    (spec.at_node(out_idx), spec.at_node(inl_idx))
+                )
 
     def build(self, scaled: bool = True):
         self.system.build(scaled)
