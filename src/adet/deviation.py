@@ -128,7 +128,7 @@ class QiuSlip(DeviationModel):
             1
             - 2
             * np.sin(np.pi / n_bl_eff0)
-            * np.sin(np.pi / n_bl_eff0 + metal_ang0)
+            * np.sin(np.pi / n_bl_eff0 + safe_abs(metal_ang0))
             * np.cos(metal_ang0)
             * sin_incl
             - bld_thick0 / (exit_pitch * np.cos(metal_ang0))
