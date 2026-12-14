@@ -622,9 +622,15 @@ class IdealInterspace(LossModel):
 
 
 class InterspaceLoss(LossModel):
+    """
+    Wall friction across the vaneless gap between stator and rotor: loss of
+    angular momentum and entropy rise ``Ds_endwall`` (friction work over the
+    mean static temperature), applied to the outlet entropy.
+    """
+
     # Needed due to rounding errors
     config = EquationConfig(
-        manual_units=('m^2/s', 'J/kg/K'),
+        manual_units=('m^2/s', 'J/kg/K', 'J/kg/K'),
         input_pair=cp.PSmass_INPUTS,
         out_properties=(n0.stc.Enthalpy,),
     )
@@ -649,6 +655,7 @@ class InterspaceLoss(LossModel):
         mu: n1.stc.Viscosity.Hint,
         s0: n0.stc.Entropy.Hint,
         s1: n1.stc.Entropy.Hint,
+        ds_fric1: n1.loss.Ds_endwall.Hint,
     ):
         # TODO: Full formulation with pinch
         # s_m = meridional length between the two stations
@@ -679,9 +686,10 @@ class InterspaceLoss(LossModel):
         # r_mom = vt0 / vt1 - (rr1 / rr0 + loss_term)
 
         r_mom = rr0 * vt0 - (rr1 * vt1 + dLambda)
-        r_loss = s1 - (s0 + ds)
+        r_loss = s1 - (s0 + ds_fric1)
+        r_ds = ds_fric1 - ds
 
-        return r_mom, r_loss
+        return r_mom, r_loss, r_ds
 
 
 class GlassmanMeitnerBlayer(LossModel):
