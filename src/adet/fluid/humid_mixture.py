@@ -36,6 +36,17 @@ Notes
   are returned instead of the stable phase. The metastable extension of the
   vapour EOS is reliable for moderate supersaturation only (S = p_v/p_sat up
   to roughly 2 near ambient temperature).
+- ``HumidAirMixture(ideal_vapour=True)`` replaces the real-gas vapour with
+  the ideal-gas limit of the water EOS (``h_v(T)``, ``s_v(T, p_v)``,
+  dilute-gas viscosity), defined at any supersaturation. This is not the
+  calorically perfect ``adet.fluid.algebraic_eos.IdealGasState``: cp0 varies
+  with temperature, and ``h_v``, ``s_v`` share the liquid's reference state,
+  so the latent heat is not offset. Meant for frozen-composition flows
+  expanding far past saturation (e.g. a humid-air turbine with no
+  condensation). The error against the real gas is the vapour departure
+  function, small at the low partial pressures of humid air. The liquid
+  model is unchanged (real-gas Clapeyron and EOS), so with condensation
+  (``beta > 0``) the latent heat carries that same small inconsistency.
 - The condensate is always liquid. Below the water triple point (273.16 K)
   it is *supercooled* liquid, which the liquid-water EOS cannot represent
   (REFPROP returns erratic values tens of kelvin below the triple point):
@@ -140,6 +151,10 @@ T_TRIPLE = 273.16  # water triple-point temperature [K]
 # The vapour EOS is evaluated at p_v >= P_V_MIN, so that dry gas (omega = 0,
 # p_v = 0) is defined; its terms are weighted by the vapour fraction anyway
 P_V_MIN = 1e-6  # [Pa]
+# Reference density of the ideal-gas vapour (``ideal_vapour=True``): low
+# enough that the EOS is in its ideal-gas limit and the state is undersaturated
+# down to ~200 K (dh/dT|rho - cp0 < 1e-3 J/kg/K at 180 K, 3e-5 at 260 K)
+RHO_V_IG = 1e-8  # [kg/m^3]
 
 
 def ln_psat_supercooled(T: Any) -> Any:
@@ -334,6 +349,14 @@ class HumidAirMixture(CompositionalFluid):
         then common install locations).
     air, water:
         Fluid names for the backend.
+    ideal_vapour:
+        Treat the water vapour as an ideal gas (see module notes): ``h_v(T)``
+        and ``s_v(T, p_v)`` from the zero-density limit of the water EOS,
+        defined at any supersaturation. Use it for frozen-composition flows
+        expanding far past saturation, where the metastable real-gas vapour
+        has no solution (e.g. ``S = p_v / p_sat`` of ~50 at the exit of a
+        humid-air turbine). Default ``False``: real-gas vapour at
+        ``(p_v, T)``.
     """
 
     def __init__(
@@ -342,6 +365,7 @@ class HumidAirMixture(CompositionalFluid):
         air: str = 'Air',
         water: str = 'Water',
         refprop_path: str | None = None,
+        ideal_vapour: bool = False,
     ) -> None:
         if backend == 'REFPROP':
             configure_refprop(refprop_path)
@@ -366,6 +390,22 @@ class HumidAirMixture(CompositionalFluid):
         self.vap_visc = CasadiEos(
             'vap_visc', self.vap_state, cp.PT_INPUTS, ('viscosity',)
         )
+
+        self.ideal_vapour = ideal_vapour
+        if ideal_vapour:
+            # Zero-density limit of the water EOS, at fixed density RHO_V_IG
+            self.vap_ig_state = cp.AbstractState(backend, water)
+            self.vap_ig_state.specify_phase(cp.iphase_gas)
+            # The EOS's own gas constant, so that the analytical pressure
+            # dependence below matches the EOS's ideal-gas part exactly
+            self.R_v_eos = self.vap_ig_state.gas_constant() / self.M_w
+            self.vap_ig_eos = CasadiEos(
+                'vap_ig_eos', self.vap_ig_state, cp.DmassT_INPUTS, ('hmass', 'smass')
+            )
+            self.vap_ig_visc = CasadiEos(
+                'vap_ig_visc', self.vap_ig_state, cp.DmassT_INPUTS, ('viscosity',)
+            )
+
         self.eos_psat = SaturationPressure('psat', self.sat_state)
         self.psat = LiquidSaturationPressure(self.eos_psat)
         self._init_supercooled_liquid()
@@ -441,6 +481,31 @@ class HumidAirMixture(CompositionalFluid):
         )
         return out[0], out[1], out[2]
 
+    def _vapour(self, p_v, T) -> tuple[Any, Any]:
+        """
+        Vapour ``(h, s)`` at its partial pressure ``p_v`` and temperature.
+
+        - Real gas (default): water EOS at ``(p_v, T)``, pinned to the gas
+          phase (metastable when supersaturated).
+        - ``ideal_vapour``: zero-density limit of the same EOS, evaluated at
+          ``(RHO_V_IG, T)``, with the ideal-gas pressure dependence of the
+          entropy added analytically:
+
+          - ``h = h_EOS(RHO_V_IG, T)``
+          - ``s = s_EOS(RHO_V_IG, T) - R_v ln(p_v / (RHO_V_IG R_v T))``
+
+          so ``h``, ``s`` and their derivatives follow the EOS's ideal-gas
+          part (``dh/dT = cp0``) on the EOS reference state, consistent with
+          the real-gas vapour at vanishing pressure.
+        """
+        if not self.ideal_vapour:
+            h_v, s_v, _ = self.vap_eos(p_v, T)
+            return h_v, s_v
+
+        h_0, s_0 = self.vap_ig_eos(cs.MX(RHO_V_IG), T)
+        R_v = self.R_v_eos
+        return h_0, s_0 - R_v * cs.log(p_v / (RHO_V_IG * R_v * T))
+
     def _expressions(self, p, T, omega, beta) -> dict[str, cs.MX]:
         # Composition, per kg of dry air
         m_l = omega * beta / (1 - beta)
@@ -454,7 +519,7 @@ class HumidAirMixture(CompositionalFluid):
         psat = self.psat(T)
 
         h_a, s_a, rho_a = self.air_eos(p_a, T)
-        h_v, s_v, _ = self.vap_eos(cs.fmax(p_v, P_V_MIN), T)
+        h_v, s_v = self._vapour(cs.fmax(p_v, P_V_MIN), T)
         h_l, s_l, rho_l = self._liquid(p, T)
 
         h = Y_a * h_a + Y_v * h_v + Y_l * h_l
@@ -535,10 +600,16 @@ class HumidAirMixture(CompositionalFluid):
         Below the triple point the water-vapour viscosity is evaluated at
         ``T_TRIPLE`` (approximation): the REFPROP water viscosity correlation
         is not defined below it. The vapour partial pressure is floored at
-        ``P_V_MIN`` so that dry gas (``x_v = 0``) is defined.
+        ``P_V_MIN`` so that dry gas (``x_v = 0``) is defined. With
+        ``ideal_vapour`` the vapour viscosity is the dilute-gas value (at
+        ``RHO_V_IG``), defined at any supersaturation.
         """
         mu_a = self.air_visc(p_a, T)
-        mu_v = self.vap_visc(cs.fmax(p_v, P_V_MIN), cs.fmax(T, T_TRIPLE))
+        if self.ideal_vapour:
+            # Dilute-gas vapour viscosity (pressure independent at low density)
+            mu_v = self.vap_ig_visc(cs.MX(RHO_V_IG), cs.fmax(T, T_TRIPLE))
+        else:
+            mu_v = self.vap_visc(cs.fmax(p_v, P_V_MIN), cs.fmax(T, T_TRIPLE))
         x_a = 1 - x_v
 
         def phi(mu_i, mu_j, M_i, M_j):
@@ -610,7 +681,7 @@ class HumidAirMixture(CompositionalFluid):
         Pairs other than ``(p, T)`` are inverted with an embedded Newton
         solve (differentiable through the implicit function theorem).
         Supported pairs: PT, PSmass, SmassT, HmassP, HmassSmass, DmassP,
-        DmassT.
+        DmassT, DmassSmass.
         """
         out_properties = tuple(out_properties)
         unknown = [o for o in out_properties if o not in EOS_OUTPUTS]
@@ -702,12 +773,30 @@ class HumidAirMixture(CompositionalFluid):
             else:
                 raise NotImplementedError('(h, T) does not determine the pressure')
             guess = [p_g / P_REF]
-        else:
-            if set(targets) != {'hmass', 'smass'}:
-                raise NotImplementedError(f'Input pair {targets} not supported')
+        elif set(targets) == {'hmass', 'smass'}:
             T_g = T_REF + (known['hmass'] - props(P_REF, T_REF)['hmass']) / cp_ref
             p_g = P_REF * cs.exp(-(known['smass'] - props(P_REF, T_g)['smass']) / R_ref)
             guess = [p_g / P_REF, T_g / T_REF]
+        elif set(targets) == {'rhomass', 'smass'}:
+            # Ideal gas per kg of mixture, from a reference state at
+            # (P_REF, T_REF): s - s_ref = cv ln(T / T_REF) - R ln(rho / rho_ref)
+            R_m = (self.R_a + omega * self.R_w) / (1 + omega)
+            cv_m = cp_ref / (1 + omega) - R_m
+            ref = self.eos_function(('smass', 'rhomass'))(
+                pressure=P_REF, temperature=T_REF, omega=omega, beta=beta
+            )
+            T_g = T_REF * cs.exp(
+                (
+                    known['smass']
+                    - ref['smass']
+                    + R_m * cs.log(known['rhomass'] / ref['rhomass'])
+                )
+                / cv_m
+            )
+            p_g = known['rhomass'] * R_m * T_g
+            guess = [p_g / P_REF, T_g / T_REF]
+        else:
+            raise NotImplementedError(f'Input pair {targets} not supported')
 
         # Implicit solve on scaled unknowns z; parameters are the target
         # property values, the composition and the known p or T (if any)
