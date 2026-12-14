@@ -27,10 +27,26 @@ CasADi EOS
    :undoc-members:
    :show-inheritance:
 
-Ideal Gas EOS
--------------
+Algebraic (Ideal Gas) EOS
+-------------------------
 
-.. automodule:: adet.fluid.ideal_eos
+.. automodule:: adet.fluid.algebraic_eos
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Compositional Fluids
+--------------------
+
+.. automodule:: adet.fluid.compositional
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Humid Air Mixture
+-----------------
+
+.. automodule:: adet.fluid.humid_mixture
    :members:
    :undoc-members:
    :show-inheritance:

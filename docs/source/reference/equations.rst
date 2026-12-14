@@ -47,3 +47,11 @@ Geometric Relations
    :members:
    :undoc-members:
    :show-inheritance:
+
+Condensation
+------------
+
+.. automodule:: adet.equations.condensation
+   :members:
+   :undoc-members:
+   :show-inheritance:
