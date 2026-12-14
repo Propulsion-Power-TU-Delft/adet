@@ -179,6 +179,7 @@ SCALING_FACTORS: dict[str, float] = {
     'm**2': 1e-2,
     'm**2 / s': 10.0,
     'kg / m**3': 2.0,  # Densities
+    's': 1e-4,  # Residence times (blade-row transit, condensation onset)
     'dimensionless': 1.0,
 }
 # Convert to standard string representation

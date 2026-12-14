@@ -244,6 +244,14 @@ class MixtureVariables(VariableEnum):
     HumidityRatio = VarSpec('hum_ratio', '', 0.01, (0.0, 10.0))
     Wetness = VarSpec('wetness', '', 0.01, (0.0, 1.0))
     EqMach = VarSpec('mach_eq', '', 0.5, (0.0, 10.0))
+    # Frozen (metastable) state of a node: its actual (p, h) at the
+    # composition of the upstream node, see equations.condensation
+    FrozenTemperature = VarSpec('T_frz', 'K', 300.0, (30.0, 1800.0))
+    FrozenDewPoint = VarSpec('T_dew_frz', 'K', 300.0, (150.0, 650.0))
+    FrozenSupercooling = VarSpec('dT_sc_frz', 'K', 0.0, (-500.0, 500.0))
+    # Time elapsed since the flow crossed saturation (Kantrowitz 1951 transit
+    # time), zero while subsaturated
+    SaturationTime = VarSpec('t_sat', 's', 1e-4, (0.0, 1.0))
 
 
 class NodeVariables:
