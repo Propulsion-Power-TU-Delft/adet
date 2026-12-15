@@ -56,6 +56,22 @@ class CompressorShapeFactor(EquationBase):
         return k_shape0 - (1 - (rhub0 / rtip0) ** 2)
 
 
+def _diffusion_factor_coppage(w1, w_tip0, work, u1, rtip0, rmid1, n_bl_eff1, coeff):
+    """Diffusion factor of the Coppage et al. (1956) blade loading loss,
+    Eq. (2.33), with `coeff` the DiffusionCoeff (k)"""
+    w_ratio = w1 / w_tip0
+    r_ratio = rtip0 / rmid1
+
+    return (
+        1
+        - w_ratio
+        + coeff
+        * (work / u1**2)
+        * (w_tip0 / u1)
+        / (n_bl_eff1 / np.pi * (1 - r_ratio) + 2 * r_ratio)
+    )
+
+
 class BladeLoadingCoppage(LossModel):
     def residual(
         self,
@@ -67,19 +83,11 @@ class BladeLoadingCoppage(LossModel):
         w1: n1.kin.W_mag.Hint,
         w_tip0: n0.kin.W_tip.Hint,
         n_bl_eff1: n1.geo.NumBladesEff.Hint,
-        bl_coeff1: n1.oth.BlLoadingCoeff.Hint,
+        diff_coeff1: n1.oth.DiffusionCoeff.Hint,
         dht_load1: n1.loss.Dht_loading.Hint,
     ):
-        w_ratio = w1 / w_tip0
-        work = ht1 - ht0
-        r_ratio = rtip0 / rmid1
-        diff_fact = (
-            1
-            - w_ratio
-            + bl_coeff1
-            * (work / u1**2)
-            * w_ratio
-            / (n_bl_eff1 / np.pi * (1 - r_ratio) + 2 * r_ratio)
+        diff_fact = _diffusion_factor_coppage(
+            w1, w_tip0, ht1 - ht0, u1, rtip0, rmid1, n_bl_eff1, diff_coeff1
         )
 
         return dht_load1 - 0.05 * (diff_fact * u1) ** 2
@@ -272,7 +280,7 @@ class MixingJohnstonDean(LossModel):
         return r_wake, r_dht
 
 
-class RecirculationCoppage(LossModel):
+class RecirculationGalvas(LossModel):
     """
     Coppage et al. (1956) - Study of Supersonic Radial Compressors for
     Refrigeration and Pressurization Systems, WADC TR 55-257, Eq. (2.36).
@@ -290,12 +298,11 @@ class RecirculationCoppage(LossModel):
     Notation as in RecirculationOh:
     - alpha_2    -> FlowAngleAbs at the impeller outlet, from the meridional
                     direction
-    - k          -> RecircDiffCoeff, 0.75 in the report; separate from the
-                    BlLoadingCoeff of BladeLoadingCoppage, so that the blade
-                    loading loss can be calibrated without changing this one
-                    0.60 when accounting for splitter blades
+    - k          -> DiffusionCoeff, 0.75 in the report (0.60 when accounting
+                    for splitter blades), shared with BladeLoadingCoppage and
+                    RecirculationOh
 
-    Two-node equation across the impeller, e.g. `RecirculationCoppage(): (0, 1)`.
+    Two-node equation across the impeller, e.g. `RecirculationGalvas(): (0, 1)`.
     """
 
     def residual(
@@ -309,19 +316,13 @@ class RecirculationCoppage(LossModel):
         u1: n1.kin.BladeSpeed.Hint,
         w1: n1.kin.W_mag.Hint,
         w_tip0: n0.kin.W_tip.Hint,
-        n_bl_eff1: n1.geo.NumBladesEff.Hint,
-        rc_coeff1: n1.oth.RecircDiffCoeff.Hint,
+        n_bl1: n1.geo.NumBlades.Hint,
+        n_spl1: n1.geo.NumSplitters.Hint,
+        diff_coeff1: n1.oth.DiffusionCoeff.Hint,
     ):
-        w_ratio = w1 / w_tip0
-        work = ht1 - ht0
-        r_ratio = rtip0 / rmid1
-        diff_fact = (
-            1
-            - w_ratio
-            + rc_coeff1
-            * (work / u1**2)
-            * (1 / w_ratio)
-            * (((n_bl_eff1 / np.pi) * (1 - r_ratio)) + (2 * r_ratio)) ** (-1)
+        tot_blades = n_bl1 + n_spl1
+        diff_fact = _diffusion_factor_coppage(
+            w1, w_tip0, ht1 - ht0, u1, rtip0, rmid1, tot_blades, diff_coeff1
         )
         dht = 0.02 * np.sqrt(np.tan(alpha)) * diff_fact * u1**2
 
@@ -347,9 +348,8 @@ class RecirculationOh(LossModel):
     - dh_Euler   -> ht1 - ht0, the Euler work (no parasitic loss in ht1)
     - D_1t / D_2 -> Rtip at the inlet / Rmid at the outlet
     - Z          -> NumBladesEff
-    - k          -> RecircDiffCoeff, 0.75 in the paper; separate from the
-                    BlLoadingCoeff of BladeLoadingCoppage, so that the blade
-                    loading loss can be calibrated without changing this one
+    - k          -> DiffusionCoeff, 0.75 in the paper, shared with
+                    BladeLoadingCoppage and RecirculationGalvas
 
     Two-node equation across the impeller, e.g. `RecirculationOh(): (0, 1)`.
     """
@@ -365,19 +365,11 @@ class RecirculationOh(LossModel):
         rtip0: n0.geo.Rtip.Hint,
         rmid1: n1.geo.Rmid.Hint,
         alpha1: n1.kin.FlowAngleAbs.Hint,
-        rc_coeff1: n1.oth.RecircDiffCoeff.Hint,
+        diff_coeff1: n1.oth.DiffusionCoeff.Hint,
         dht_recirc1: n1.loss.Dht_recirculation.Hint,
     ):
-        w_ratio = w1 / w_tip0
-        work = ht1 - ht0
-        r_ratio = rtip0 / rmid1
-        diff_fact = (
-            1
-            - w_ratio
-            + rc_coeff1
-            * (work / u1**2)
-            * w_ratio
-            / ((n_bl_eff1 / np.pi) * (1 - r_ratio) + 2 * r_ratio)
+        diff_fact = _diffusion_factor_coppage(
+            w1, w_tip0, ht1 - ht0, u1, rtip0, rmid1, n_bl_eff1, diff_coeff1
         )
         dht = 8e-5 * np.sinh(3.5 * alpha1**3) * (diff_fact * u1) ** 2
 

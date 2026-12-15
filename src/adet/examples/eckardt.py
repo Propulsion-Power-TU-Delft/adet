@@ -41,7 +41,7 @@ from adet.losses.compressors.centrifugal import (
     IncidenceGalvas,
     LeakageAungier,
     MixingJohnstonDean,
-    RecirculationCoppage,
+    RecirculationGalvas,
     SkinFrictionJansen,
 )
 from adet.losses.shared import DiskFricDailyNece
@@ -184,7 +184,7 @@ EQS_WITH_LOSSES = {
     MixingJohnstonDean(): 1,
     ClearanceJansen(): (0, 1),
     DiskFricDailyNece(): (0, 1),
-    RecirculationCoppage(): (0, 1),
+    RecirculationGalvas(): (0, 1),
     AungierChoking(): (0, 1),
     # ClearanceBrasz(): (0, 1),
     # RecirculationOh(): (0, 1),
@@ -337,8 +337,7 @@ impeller = BladeRow(
         n1.geo.AbsRoughness: GEO['roughness'],
         n1.oth.SlipFactCoeff: 5,
         # n1.oth.WorkLossCoeff: 0.3,
-        n1.oth.BlLoadingCoeff: 1.3,
-        n1.oth.RecircDiffCoeff: 0.6,
+        n1.oth.DiffusionCoeff: 1.3,
         n1.oth.MinWakeFrac: 0.4,
         n1.oth.MaxWakeFrac: 0.4,
         n1.oth.WakeFrac: 0.4,

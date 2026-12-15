@@ -217,8 +217,7 @@ class OtherVariables(VariableEnum):
     EntropyPresh = VarSpec('s_presh', 'J / kg / K', 1e3)
     EnthalpyPresh = VarSpec('h_presh', 'J / kg', 1e5)
     Enthalpy_totIs = VarSpec('tot_hmass_is', 'J / kg', 6e5)
-    BlLoadingCoeff = VarSpec('bl_loadingCoeff', '', 0.75)
-    RecircDiffCoeff = VarSpec('recirc_diffCoeff', '', 0.75)  # Recirculation D_f const.
+    DiffusionCoeff = VarSpec('diffusionCoeff', '', 0.75)  # Coppage D_f constant
     SlipFactor = VarSpec('slip_factor', '')
     SlipFactCoeff = VarSpec('slip_factCoeff', '')
     Cf_smooth = VarSpec('Cf_smooth', '')

@@ -40,7 +40,7 @@ from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 from adet.deviation import BackstromSlip, ZeroDeviation
 from adet.equations.base_equation import EquationConfig, LossApplier
-from adet.equations.control_volumes import ChokingArea
+from adet.equations.control_volumes import ChokingArea, OptimalIncidence
 from adet.equations.definitions import (
     EffectiveBladeNumber,
     IsentropicProperties,
@@ -62,7 +62,7 @@ from adet.losses.compressors.centrifugal import (
     IncidenceGalvas,
     LeakageAungier,
     MixingJohnstonDean,
-    RecirculationCoppage,
+    RecirculationGalvas,
     SkinFrictionJansen,
 )
 from adet.losses.shared import DiskFricDailyNece
@@ -175,19 +175,20 @@ EQS_ISENTROPIC = {
 
 EQS_WITH_LOSSES = {
     # *** Slip
-    BackstromSlip(): (0, 1),
-    HydraulicQuantities(): (0, 1),
+    BackstromSlip(): (0, 1),  # DONE: Spl len, tuned to 3.2
+    HydraulicQuantities(): (0, 1),  # TODO: Source + Check
     # *** Internal losses
-    IncidenceGalvas(): (0, 1),
-    BladeLoadingCoppage(): (0, 1),
-    SkinFrictionJansen(): (0, 1),
-    MixingJohnstonDean(): 1,  # Constant wake fraction, see WAKE_FRAC
-    ClearanceBrasz(): (0, 1),
-    AungierChoking(): (0, 1),
+    IncidenceGalvas(): (0, 1),  # TODO:
+    BladeLoadingCoppage(): (0, 1),  # DONE: Diffusion factor
+    SkinFrictionJansen(): (0, 1),  # TODO: Rugosity
+    MixingJohnstonDean(): 1,  # TODO: Mixing volume
+    ClearanceBrasz(): (0, 1),  # TODO: Source
+    AungierChoking(): (0, 1),  # TODO: New terms
+    OptimalIncidence(): 0,  # TODO:
     # *** External losses
-    DiskFricDailyNece(): (0, 1),
-    RecirculationCoppage(): (0, 1),
-    LeakageAungier(): (0, 1),
+    DiskFricDailyNece(): (0, 1),  # TODO:
+    RecirculationGalvas(): (0, 1),  # DONE: Diffusion factor
+    LeakageAungier(): (0, 1),  # TODO:
 }
 
 # *** Geometry
@@ -219,10 +220,6 @@ ADET_SOLIDITY = (
 )
 SLIP_COEFF = TS_F0 * TS_SOLIDITY / ADET_SOLIDITY
 
-# Optimal incidence of TurboSim at mid span: zero leading edge loading at its
-# design point (4.99 kg/s, 21789 rpm), kept fixed over the map
-INC_OPT = np.radians(3.35)
-BETA_OPT = METAL_ANGLE[1] - INC_OPT
 
 # *** Vaneless diffuser up to station 30: linear pinch from the impeller exit
 R_30 = Quantity(9.108, 'inch').to('m').magnitude
@@ -350,7 +347,6 @@ impeller = BladeRow(
         n1.geo.NumBlades: NUM_BLADES,
         n1.geo.NumSplitters: NUM_BLADES,
         # > Loss coefficients contributors
-        n0.kin.BetaOpt: BETA_OPT,
         n0.oth.IncCoeff: 1.0,  # Galvas, f_inc = 0.5 of W_lost^2
         n0.geo.TipClearance: Quantity(0.235585, 'mm'),
         n1.geo.TipClearance: Quantity(0.3048, 'mm'),
@@ -360,8 +356,7 @@ impeller = BladeRow(
         # Parasitic losses, as in the TD00 validation before the TurboSim models
         n1.geo.BackClearance: 0.001,
         n1.geo.MerLength: Quantity(8.234, 'inch'),  # Leakage gap length
-        n1.oth.RecircDiffCoeff: 0.6,
-        n1.oth.BlLoadingCoeff: 0.75,
+        n1.oth.DiffusionCoeff: 0.7,
         # Constant wake fraction: equal ends of the ramp, whose position
         # (ChokeMassflow, WakeFracThres) is then irrelevant
         n1.oth.MinWakeFrac: WAKE_FRAC,

@@ -118,7 +118,7 @@ rotor = BladeRow(
         n1.ndim.LaxByOutRadius: 0.7,
         n1.tot.Pressure: Quantity(2.025, 'bar'),
         # *** Loss parameters
-        n1.oth.BlLoadingCoeff: 0.75,
+        n1.oth.DiffusionCoeff: 0.75,
         n0.geo.TipClearance: 1e-4,
         n1.geo.AbsRoughness: Quantity(0.01, 'mm'),
         n1.oth.SlipFactCoeff: 5.0,

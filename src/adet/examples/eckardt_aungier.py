@@ -366,7 +366,7 @@ impeller = BladeRow(
         n0.geo.TipClearance: GEO['tip_clearance_in'],
         n1.geo.TipClearance: GEO['tip_clearance_out'],
         n1.geo.AbsRoughness: GEO['roughness'],
-        n1.oth.RecircDiffCoeff: 0.75,  # Oh et al. (1997), as TurboSim
+        n1.oth.DiffusionCoeff: 0.75,  # Oh et al. (1997), as TurboSim
     },
     extra_equations={
         EffectiveBladeNumber(): 1,
