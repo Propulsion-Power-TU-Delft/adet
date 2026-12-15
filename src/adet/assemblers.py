@@ -55,6 +55,9 @@ class _CompositionBoundEos:
     def __call__(self, *args):
         return self.func(*args, *self.composition)
 
+    def n_out(self) -> int:
+        return self.func.n_out()
+
 
 class SystemSharedData:
     """
