@@ -5,7 +5,7 @@ Models and settings from the TurboSim validation case (TU Delft,
 `config_NASA_HECC_vaneless_BaselineMetalInlet`), except for the mixing, the
 parasitic losses and the leakage work loss (0.2 * W * cl / b2), dropped as it
 duplicates the tip clearance loss:
-- Slip: Backstrom, F0 = 3.2, with the TurboSim solidity (see SLIP_COEFF)
+- Slip: Backstrom (2006) as published, F0 = 5 (TurboSim: 3.2, with its solidity)
 - Losses: Galvas incidence (f_inc = 0.5) around a fixed optimal incidence,
   Coppage blade loading (0.75), Jansen skin friction, Brasz tip clearance
 - Mixing: Johnston-Dean with a constant wake fraction, instead of TurboSim's
@@ -207,18 +207,10 @@ WAKE_FRAC = 0.3  # TurboSim's wake fraction away from choke
 # the 1 / cos(metal angle) of adet's BladeBlockage (main blades only)
 BLD_THICK_OUT = 2 * T_TE * np.cos(METAL_ANGLE_OUT)
 
-# Backstrom slip: TurboSim's solidity is Neff (1 - 0.5) / (2 pi cos(beta2)),
-# Neff = Nbl + 0.75 Nsplit, the inlet radius ratio being clipped at 0.5. The
-# coefficient is rescaled to adet's solidity (all blades, mid inlet radius)
-TS_F0 = 3.2
-TS_SOLIDITY = (1.75 * NUM_BLADES) * 0.5 / (2 * np.pi * np.cos(METAL_ANGLE_OUT))
-ADET_SOLIDITY = (
-    2
-    * NUM_BLADES
-    * (1 - (R_HUB + R_TIP) / 2 / R_OUT)
-    / (2 * np.pi * np.cos(METAL_ANGLE_OUT))
-)
-SLIP_COEFF = TS_F0 * TS_SOLIDITY / ADET_SOLIDITY
+# Backstrom slip, as in the paper: F0 = 5, inlet radius ratio floored at 0.5,
+# splitters weighted by their length relative to the main blades (TurboSim: 0.75)
+SLIP_COEFF = 3.2
+SPLITTER_LEN_FRAC = 0.75
 
 
 # *** Vaneless diffuser up to station 30: linear pinch from the impeller exit
@@ -382,6 +374,7 @@ diffuser_steps = [
         bound_cond={
             n1.geo.Rmid: DIFF_R[i + 1],
             n1.geo.HeightRatio: DIFF_H[i + 1] / DIFF_H[i],
+        n1.geo.SplitterLengthFrac: SPLITTER_LEN_FRAC,
             n0.oth.DiffFricConst: DIFF_FRIC_CONST,
             n0.geo.HydDiam: DIFF_HYD_DIAM,
         },

@@ -52,6 +52,17 @@ class ZeroMidspanDeviation(DeviationModel):
 
 
 class BackstromSlip(DeviationModel):
+    """
+    Single relative-eddy slip factor of von Backstrom (2006), J. Turbomach. 128,
+    Eqs. (9), (13), (14):
+        sigma = 1 - 1 / (1 + F0 sqrt(cos(beta)) c / s),
+        c / s = (1 - RR) Z / (2 pi cos(beta))
+    - slip_coeff is F0 (5.0 in the paper)
+    - beta: metal angle from the radial direction (meridional at the exit)
+    - RR: inlet to outlet radius, floored at 0.5 (paper, Figs. 11-14)
+    - Z = Nbl + f_split Nsplit, f_split the splitter to main blade length ratio
+    """
+
     def residual(
         self,
         slip1: n1.oth.SlipFactor.Hint,
@@ -62,13 +73,17 @@ class BackstromSlip(DeviationModel):
         metal_ang1: n1.geo.MetalAngle.Hint,
         eff_solid1: n1.geo.EffSolidity.Hint,
         n_split1: n1.geo.NumSplitters.Hint,
+        split_len1: n1.geo.SplitterLengthFrac.Hint,
         u1: n1.kin.BladeSpeed.Hint,
         wm1: n1.kin.W_mer.Hint,
         wt1: n1.kin.W_tan.Hint,
     ):
-        tot_blades = n_bl1 + n_split1
+        # Mean blade length over the main blades and splitters (paper, note 5):
+        # c / s = Z_eff (1 - RR) / (2 pi cos(beta)), Z_eff = Nbl + f_split Nsplit
+        tot_blades = n_bl1 + split_len1 * n_split1
 
-        radius_ratio = rr0 / rr1
+        # Backstrom: below RR = 0.5 the blade leading edges no longer control slip
+        radius_ratio = safe_max(rr0 / rr1, 0.5)
         r1 = eff_solid1 - (
             (1 - radius_ratio) * tot_blades / (2 * np.pi * np.cos(metal_ang1))
         )

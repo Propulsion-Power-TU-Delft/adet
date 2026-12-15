@@ -111,6 +111,7 @@ rotor = BladeRow(
         n1.geo.ThickByPitch: 0.02,
         n1.geo.NumBlades: 15,
         n1.geo.NumSplitters: 15,
+        n1.geo.SplitterLengthFrac: 0.75,
         # *** Design parameters
         n0.geo.ShapeCoeff: 0.9,
         n0.ndim.SwallowingCap: 0.05,

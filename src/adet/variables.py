@@ -118,6 +118,7 @@ class GeometricVariables(VariableEnum):
     AbsRoughness = VarSpec('abs_roughness', 'm')
     NumBladesEff = VarSpec('n_bl_eff', '', 20.0, scalar=True)
     NumSplitters = VarSpec('num_splitters', '', 20.0, scalar=True)
+    SplitterLengthFrac = VarSpec('splitter_len_frac', '', 0.75, scalar=True)
     CamberLength = VarSpec('camb_len', 'm', 0.1)
     ThickByPitch = VarSpec('thick_by_pitch', '', 0.01)
     ZweifelCoeff = VarSpec('zweifelCoeff', '')

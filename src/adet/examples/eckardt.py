@@ -329,6 +329,7 @@ impeller = BladeRow(
         n1.geo.MerLength: GEO['mer_length'],  # Leakage gap length
         n1.geo.NumBlades: NUM_BLADES,
         n1.geo.NumSplitters: 0,
+        n1.geo.SplitterLengthFrac: 0.75,  # Unused, no splitters
         # > Loss coefficients contributors
         n0.oth.IncCoeff: 1.0,  # Incidence
         n1.geo.BackClearance: GEO['back_clearance'],
