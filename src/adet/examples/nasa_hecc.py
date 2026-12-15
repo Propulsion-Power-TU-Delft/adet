@@ -68,6 +68,7 @@ from adet.losses.compressors.centrifugal import (
 from adet.losses.shared import DiskFricDailyNece
 from adet.losses.stationary.diffuser import DiffuserFrictionCoefficient
 from adet.solution import solve_root_problem
+from adet.tools.coolprop_utils import DebugAbstractState
 from adet.tools.data import (
     HECC_CFD_SPEEDS,
     HECC_DESIGN_RPM,
@@ -78,6 +79,7 @@ from adet.tools.interpolation import resample_linear
 from adet.tools.loggers import setup_logger
 from adet.tools.performance_map import (
     OperatingPoint,
+    PerformanceMap,
     compute_speedlines,
     plot_loss_breakdown,
     plot_speedlines,
@@ -101,15 +103,47 @@ setup_mpl(
 
 ENABLE_LOSSES = True
 RUN_SPEEDLINES = True
-SPDL_PTS = 200  # Number of speedline points
+SPDL_PTS = 20  # Number of speedline points
 SHOW_PLOTS = True  # non-interactive testing
 
 # +++ Fluid settings
 thrm = ThermoVariables()
 
-GAMMA = 1.4
-CP_AIR = GAMMA * 287 / (GAMMA - 1)  # J / kg / K, of the ideal gas below
-ideal_state = IdealGasState(GAMMA, 287, 2e-5)
+# Experimental speedlines, baseline plastic inlet
+PERC_SPEEDS = [0.75, 0.85, 0.9, 0.95, 1.0]
+
+# Gamma of the gas of each speedline: measured at the inlet (00) and at station
+# 30 (03), averaged over the experimental points of the speedline
+R_GAS = 287
+GAMMA_BY_RPM = {}
+for _perc in PERC_SPEEDS:
+    _data = hecc_speedline_data(_perc)
+    GAMMA_BY_RPM[_perc * HECC_DESIGN_RPM] = float(
+        (0.5 * (_data['GAMMA00'] + _data['GAMMA03'])).mean()
+    )
+
+
+def gamma_at(rpm: float) -> float:
+    return GAMMA_BY_RPM[min(GAMMA_BY_RPM, key=lambda r: abs(r - rpm))]
+
+
+def cp_at(rpm: float) -> float:
+    """J / kg / K, of the ideal gas of the speedline"""
+    return gamma_at(rpm) * R_GAS / (gamma_at(rpm) - 1)
+
+
+# The network is built with the gas of the 85% speed (START_RPM below); the gas
+# is changed, and the network rebuilt, at each speedline
+ideal_state = IdealGasState(gamma_at(PERC_SPEEDS[1] * HECC_DESIGN_RPM), R_GAS, 2e-5)
+
+
+def set_gas(rpm: float):
+    """Switch the ideal gas to the gamma of the speedline (rebuild the network)"""
+    ideal_state.cvmass = R_GAS / (gamma_at(rpm) - 1)
+    ideal_state.cpmass = ideal_state.cvmass * gamma_at(rpm)
+
+
+abs_state = DebugAbstractState('HEOS', 'Air')
 
 fluid_settings = FluidSettings(
     fluid_state=ideal_state,
@@ -225,13 +259,13 @@ _pass_width = 2 * np.pi * R_OUT / (2 * NUM_BLADES) - T_TE
 DIFF_HYD_DIAM = 4 * _pass_width * H_OUT / (2 * (_pass_width + H_OUT))
 
 # *** Experimental speedlines, baseline plastic inlet, all in corrected values
-PERC_SPEEDS = [0.75, 0.85, 0.9, 0.95, 1.0]
-MASS_OFFSET = 0.05  # Widening of the experimental mass flow range
+MASS_OFFSET = 0.05  # Lower mass flow margin below the experimental and CFD minimum
 # Upper mass flows past the experiment and the CFD, to reach the model's choke:
 # each speedline is stopped where its pressure ratio has dropped by more than
 # MAX_PR_DROP below its peak (see stop_at_choke)
 CHOKE_SEARCH = 0.1
 MAX_PR_DROP = 1.5
+
 
 EXP_DATA = {}
 for perc in PERC_SPEEDS:
@@ -279,6 +313,7 @@ THROAT_AREA = (
         - _strip_centres(BLD_THICK_IN)
     )
 )
+# WARN: Hardcode to match design spdl choking
 THROAT_AREA = 0.02056
 
 PT_IN = Quantity(14.696, 'psi').to('Pa').magnitude
@@ -287,7 +322,8 @@ TT_IN = Quantity(518.67, 'degR').to('K').magnitude
 SPEEDS = list(EXP_DATA)
 SPEED_LINES = {
     rpm: (
-        (1 - MASS_OFFSET) * exp['massflows'].min(),
+        (1 - MASS_OFFSET)
+        * min(exp['massflows'].min(), CFD_DATA.get(rpm, exp)['massflows'].min()),
         (1 + CHOKE_SEARCH)
         * max(exp['massflows'].max(), CFD_DATA.get(rpm, exp)['massflows'].max()),
     )
@@ -338,14 +374,14 @@ impeller = BladeRow(
         n1.geo.MerChord: Quantity(0.133879895, 'm'),
         n1.geo.NumBlades: NUM_BLADES,
         n1.geo.NumSplitters: NUM_BLADES,
+        n1.geo.SplitterLengthFrac: SPLITTER_LEN_FRAC,
         # > Loss coefficients contributors
         n0.oth.IncCoeff: 1.0,  # Galvas, f_inc = 0.5 of W_lost^2
         n0.geo.TipClearance: Quantity(0.235585, 'mm'),
         n1.geo.TipClearance: Quantity(0.3048, 'mm'),
-        # TurboSim converts the given roughness to peak-to-valley
         n1.geo.AbsRoughness: Quantity(1.524 / 0.3535, 'micron'),
         n1.oth.SlipFactCoeff: SLIP_COEFF,
-        # Parasitic losses, as in the TD00 validation before the TurboSim models
+        # Parasitic losses
         n1.geo.BackClearance: 0.001,
         n1.geo.MerLength: Quantity(8.234, 'inch'),  # Leakage gap length
         n1.oth.DiffusionCoeff: 0.7,
@@ -353,9 +389,9 @@ impeller = BladeRow(
         # (ChokeMassflow, WakeFracThres) is then irrelevant
         n1.oth.MinWakeFrac: WAKE_FRAC,
         n1.oth.MaxWakeFrac: WAKE_FRAC,
-        n1.oth.WakeFracThres: 0.8,
+        n1.oth.WakeFracThres: 0.8,  # Unused, the wake fraction is constant
         n1.oth.ChokeMassflow: 1.0,
-        n1.oth.MixDepthRatio: 1.0,  # Diffuser inlet depth / impeller tip depth
+        n1.oth.MixDepthRatio: 1.0,  # Diffuser inlet height / impeller exit height
         n1.oth.WakeFrac: WAKE_FRAC,
     },
     extra_equations={
@@ -374,7 +410,6 @@ diffuser_steps = [
         bound_cond={
             n1.geo.Rmid: DIFF_R[i + 1],
             n1.geo.HeightRatio: DIFF_H[i + 1] / DIFF_H[i],
-        n1.geo.SplitterLengthFrac: SPLITTER_LEN_FRAC,
             n0.oth.DiffFricConst: DIFF_FRIC_CONST,
             n0.geo.HydDiam: DIFF_HYD_DIAM,
         },
@@ -407,13 +442,14 @@ def pressure_ratio(pt: OperatingPoint):
 
 
 def temperature_rise_ratio(pt: OperatingPoint):
-    """(Tt30 - Tt0) / Tt0. The node temperature only holds
-    the Euler work: the rakes also see the parasitic work (ideal gas)"""
+    """(Tt30 - Tt0) / Tt0. The node temperature only holds the Euler work: the
+    rakes also see the parasitic work, converted with the mean measured gamma
+    of the speedline"""
     dht_ext = (
         pt[n1.loss.Dht_disk] + pt[n1.loss.Dht_recirculation] + pt[n1.loss.Dht_leakage]
     )
     tt0 = pt[n0.tot.Temperature]
-    tt_out = pt[n30.tot.Temperature] + dht_ext / CP_AIR
+    tt_out = pt[n30.tot.Temperature] + dht_ext / cp_at(pt.rpm)
     return (tt_out - tt0) / tt0
 
 
@@ -423,13 +459,6 @@ def stop_at_choke(line: list[OperatingPoint], pt: OperatingPoint) -> bool:
         return False
     peak = max(float(np.average(pressure_ratio(p))) for p in line)
     return peak - float(np.average(pressure_ratio(pt))) > MAX_PR_DROP
-
-
-def efficiency(pt: OperatingPoint):
-    """Total-to-total, inlet to station 30 (ideal gas)"""
-    return (pressure_ratio(pt) ** ((GAMMA - 1) / GAMMA) - 1) / (
-        temperature_rise_ratio(pt)
-    )
 
 
 # +++ Plot palette: categorical slots in fixed order (validated adjacent-pair CVD
@@ -545,19 +574,33 @@ if ENABLE_LOSSES:
 
 if RUN_SPEEDLINES:
     print('*** RUNNING SPEEDLINES ***')
-    pmap = compute_speedlines(
-        ntw,
-        impeller,
-        {rpm: np.linspace(*lims, SPDL_PTS) for rpm, lims in SPEED_LINES.items()},
-        guess=sol_loss_dict,
-        start_massflow=START_MASSFLOW,
-        start_rpm=START_RPM,
-        # Discard the spurious roots, TurboSim keeps 0.5 < eta_tt < 1
-        accept=lambda pt: (
-            pressure_ratio(pt) <= 8 and 0.5 <= float(np.average(efficiency(pt))) < 1.0
-        ),
-        stop=stop_at_choke,
-    )
+    # One speedline at a time, each with the gamma of its experimental data. The
+    # gas constants are fixed when the network is built, hence the rebuild. Each
+    # speedline restarts from the point of the previous one nearest to the start
+    lines = {}
+    guess = sol_loss_dict
+    for rpm in sorted(SPEED_LINES, key=lambda r: abs(r - START_RPM)):
+        set_gas(rpm)
+        ntw.build()
+        sub = compute_speedlines(
+            ntw,
+            impeller,
+            {rpm: np.linspace(*SPEED_LINES[rpm], SPDL_PTS)},
+            guess=guess,
+            start_massflow=START_MASSFLOW,
+            start_rpm=rpm,
+            # Discard the spurious roots, TurboSim keeps 0.5 < eta_tt < 1
+            accept=lambda pt: (
+                pressure_ratio(pt) <= 8
+                and 0.5 <= float(np.average(pt[n1.ndim.EtaTT])) < 1.0
+            ),
+            stop=stop_at_choke,
+        )
+        lines[rpm] = sub[rpm]
+        done = [pt for pt in lines[rpm] if pt is not None]
+        if done:
+            guess = min(done, key=lambda pt: abs(pt.massflow - START_MASSFLOW)).data
+    pmap = PerformanceMap(dict(sorted(lines.items())))
     print(pmap.summary())
 
     fig, axs = plt.subplots(1, 2, figsize=(13, 7))
