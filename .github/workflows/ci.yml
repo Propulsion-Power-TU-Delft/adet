@@ -43,6 +43,14 @@ jobs:
       - name: Build source distribution and wheel
         run: uv build --no-sources --force-pep517
 
+      # Use the built wheel, not the editable install used by pytest.
+      - name: Run the parabola tutorial from the installed wheel
+        run: |
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/adet-wheel-venv"
+          uv sync --locked --no-dev --no-install-project
+          uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --no-deps dist/*.whl
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -I -m adet.tutorials.simple_parabola
+
       # Report the existing lint and formatting backlog without blocking CI.
       - name: Ruff lint (advisory)
         continue-on-error: true
