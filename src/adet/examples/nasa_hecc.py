@@ -2,6 +2,9 @@
 (TD00, 12 mil exit clearance) and the CFD of Robles Vega et al. (2024)."""
 
 import logging
+import shutil
+import subprocess
+from pathlib import Path
 
 import CoolProp as cp
 import matplotlib.pyplot as plt
@@ -58,7 +61,6 @@ from adet.tools.performance_map import (
     PerformanceMap,
     compute_speedlines,
     plot_loss_breakdown,
-    plot_speedlines,
 )
 from adet.tools.plotting import setup_mpl
 from adet.variables import NodeVariables, ThermoVariables
@@ -70,17 +72,33 @@ n0 = NodeVariables(0)
 n1 = NodeVariables(1)
 
 
+# Same style as the paper figures: LaTeX text, else the Computer Modern of
+# matplotlib when the LaTeX fonts of usetex (cm-super) are missing
+USETEX = (
+    shutil.which('kpsewhich') is not None
+    and subprocess.run(
+        ['kpsewhich', 'type1ec.sty'], capture_output=True, text=True
+    ).stdout.strip()
+    != ''
+)
 setup_mpl(
     {
         'font.family': 'serif',
-        'font.size': 13,
+        'font.size': 19,
+        **(
+            {'text.usetex': True}
+            if USETEX
+            else {'font.serif': ['cmr10'], 'axes.formatter.use_mathtext': True}
+        ),
     }
 )
 
 ENABLE_LOSSES = True
 RUN_SPEEDLINES = True
-SPDL_PTS = 50  # Number of speedline points
+SPDL_PTS = 200  # Number of speedline points
 SHOW_PLOTS = True  # non-interactive testing
+# Paper figures and speedline results
+OUTPUT_DIR = Path(__file__).parents[3] / 'outputs' / 'nasa_hecc'
 
 # +++ Fluid settings
 thrm = ThermoVariables()
@@ -474,14 +492,11 @@ def stop_at_choke(line: list[OperatingPoint], pt: OperatingPoint) -> bool:
     return peak - float(np.average(pressure_ratio(pt))) > MAX_PR_DROP
 
 
-# +++ Plot palette: categorical slots in fixed order (validated adjacent-pair CVD
-# separation), assigned to the speeds in ascending order and to the internal
-# losses in stack order. The parasitic losses, a 7th-9th series, are a separate
-# group in neutral grays instead of extra hues
-PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17']
-PARASITIC_GRAYS = ['#5c5c5c', '#8f8f8f', '#c2c2c2']
-SURFACE = '#ffffff'  # Gap between the stacked losses
-SPEED_COLORS = dict(zip(SPEEDS, PALETTE))
+# +++ Paper figures: one viridis color per speed, internal then parasitic losses
+SPEED_COLORS = dict(
+    zip(SPEEDS, plt.get_cmap('viridis')(np.linspace(0, 0.8, len(SPEEDS))))
+)
+ERROR_BAND = 0.02  # +- band around the computed values
 
 LOSS_LABELS = {
     n1.loss.Dht_skin: 'Skin friction',
@@ -494,7 +509,77 @@ LOSS_LABELS = {
     n1.loss.Dht_recirculation: 'Recirculation',
     n1.loss.Dht_leakage: 'Leakage',
 }
-LOSS_COLORS = dict(zip(LOSS_LABELS, PALETTE + PARASITIC_GRAYS))
+
+
+def speed_label(rpm: float) -> str:
+    label = f'{rpm / HECC_DESIGN_RPM:.0%}'
+    return label.replace('%', r'\%') if USETEX else label
+
+
+def plot_map(pmap: PerformanceMap, func, key: str, ylabel: str):
+    """Model with its error band, experiment and CFD, one color per speed"""
+    fig, ax = plt.subplots(figsize=(10, 9))
+    for line in pmap:
+        color = SPEED_COLORS[line.rpm]
+        label = speed_label(line.rpm)
+        exp = EXP_DATA[line.rpm]
+        ax.plot(
+            exp['massflows'],
+            exp[key],
+            'o',
+            color=color,
+            label=f'{label} (exp.)',
+            markersize=8,
+            alpha=0.7,
+        )
+        if line.rpm in CFD_DATA:
+            cfd = CFD_DATA[line.rpm]
+            ax.plot(
+                cfd['massflows'],
+                cfd[key],
+                '^',
+                color=color,
+                markeredgecolor='k',
+                label=f'{label} (CFD)',
+                markersize=8,
+                alpha=0.7,
+            )
+        massflow, values = line.valid(line.evaluate(func))
+        ax.plot(
+            massflow,
+            values,
+            '-',
+            color=color,
+            label=f'{label} (comp.)',
+            linewidth=2.5,
+            alpha=0.7,
+        )
+        ax.fill_between(
+            massflow,
+            values * (1 - ERROR_BAND),
+            values * (1 + ERROR_BAND),
+            color=color,
+            alpha=0.2,
+        )
+    ax.set_xlabel(r'$\dot{m}$ [$\mathrm{kg/s}$]', fontsize=24)
+    ax.set_ylabel(ylabel, fontsize=24)
+    ax.legend(loc='lower right', fontsize=14, ncol=2)
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    return fig
+
+
+def plot_losses(line):
+    """Stacked losses along a speedline, in kJ/kg"""
+    fig, ax = plt.subplots(figsize=(9, 7))
+    plot_loss_breakdown(ax, line, LOSS_LABELS)
+    ax.set_xlabel(r'$\dot{m}$ [$\mathrm{kg/s}$]', fontsize=24)
+    ax.set_ylabel(r'$\Delta h_{\mathrm{t,loss}}$ [$\mathrm{kJ/kg}$]', fontsize=24)
+    ax.legend(loc='upper center', fontsize=14, framealpha=0.5)
+    ax.grid(True, alpha=0.3, linestyle='--')
+    ax.tick_params(axis='both', labelsize=22)
+    fig.tight_layout()
+    return fig
 
 
 # +++ Isentropic impeller
@@ -616,61 +701,44 @@ if RUN_SPEEDLINES:
     pmap = PerformanceMap(dict(sorted(lines.items())))
     print(pmap.summary())
 
-    fig, axs = plt.subplots(1, 2, figsize=(13, 7))
-    for ax, func, key, title in (
-        (axs[0], pressure_ratio, 'TPR', 'Total pressure ratio'),
-        (axs[1], temperature_rise_ratio, 'TTR', 'Temperature rise ratio'),
-    ):
-        plot_speedlines(
-            ax,
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    figures = {
+        'HECC_pratios': plot_map(
+            pmap, pressure_ratio, 'TPR', r'$\Pi_{\mathrm{tt}}$ [$\mathrm{-}$]'
+        ),
+        'HECC_temperature_ratios': plot_map(
             pmap,
-            func,
-            experimental={
-                rpm: (exp['massflows'], exp[key]) for rpm, exp in EXP_DATA.items()
-            },
-            cfd={rpm: (res['massflows'], res[key]) for rpm, res in CFD_DATA.items()},
-            label=lambda rpm: f'{rpm / HECC_DESIGN_RPM:.0%}',
-            colors=SPEED_COLORS,
-        )
-        ax.set_xlabel('Mass flow [kg/s]')
-        ax.set_ylabel(f'{key} [−]')
-        ax.set_title(f'{title}, station 30', fontweight='bold')
-        ax.grid(True, alpha=0.3)
-    # Model, experiment and CFD of each speed in one column, below the plots,
-    # with blank entries where there is no CFD
-    handles, labels = axs[0].get_legend_handles_labels()
-    columns = {}
-    for handle, lab in zip(handles, labels):
-        columns.setdefault(lab.split()[0], []).append((handle, lab))
-    blank = (plt.Line2D([], [], linestyle='none'), '')
-    entries = [entry for col in columns.values() for entry in (col + [blank] * 3)[:3]]
-    fig.legend(
-        *zip(*entries),
-        loc='lower center',
-        ncol=len(columns),
-        fontsize=9,
-    )
-    fig.tight_layout(rect=(0, 0.14, 1, 1))
-
-    # Loss breakdown along the highest speedline
+            temperature_rise_ratio,
+            'TTR',
+            r'$\mathrm{TTR}$ [$\mathrm{-}$]',
+        ),
+    }
+    # Loss breakdown along the design speedline
     design_line = pmap[SPEEDS[-1]]
     if design_line.num_converged:
-        fig_loss, ax_loss = plt.subplots(figsize=(9, 7))
-        plot_loss_breakdown(
-            ax_loss,
-            design_line,
-            LOSS_LABELS,
-            colors=[LOSS_COLORS[spec] for spec in LOSS_LABELS],
-            alpha=1.0,
-            edgecolor=SURFACE,
-            linewidth=1.5,
+        figures['loss_breakdown_hecc'] = plot_losses(design_line)
+    for name, fig in figures.items():
+        fig.savefig(OUTPUT_DIR / f'{name}.pdf')
+
+    # Results of the converged points, for the comparison with the experiment
+    for line in pmap:
+        columns = {
+            'massflow': line.massflow,
+            'TPR': line.evaluate(pressure_ratio),
+            'TTR': line.evaluate(temperature_rise_ratio),
+            'eta_tt': line.get(n1.ndim.EtaTT),
+            **{lab: line.get(spec) for spec, lab in LOSS_LABELS.items()},
+        }
+        mask = line.converged
+        np.savetxt(
+            OUTPUT_DIR
+            / f'speedline_{line.rpm / HECC_DESIGN_RPM:.0%}.csv'.replace('%', 'pct'),
+            np.column_stack([col[mask] for col in columns.values()]),
+            delimiter=',',
+            header=','.join(columns),
+            comments='',
         )
-        ax_loss.set_xlabel(r'$\dot{m}$ [kg/s]', fontsize=24)
-        ax_loss.set_ylabel(r'$\Delta h_{t,\mathrm{loss}}$ [kJ/kg]', fontsize=24)
-        ax_loss.legend(loc='upper left', framealpha=0.5)
-        ax_loss.grid(True, alpha=0.3, linestyle='--')
-        ax_loss.tick_params(axis='both', labelsize=22)
-        fig_loss.tight_layout()
+    print(f'Figures and results saved in {OUTPUT_DIR}')
 
     if SHOW_PLOTS:
         plt.show()
