@@ -48,21 +48,6 @@ class DeviationAngle(EquationBase):
         return dev_angle1 + np.sign(metal_angle0) * (beta1 - beta0)
 
 
-class OptimalIncidence(EquationBase):
-    """
-    Angle for which there is no change in tangential velocity due to
-    blade blockage
-    """
-
-    def residual(
-        self,
-        wt1: n1.kin.W_tan.Hint,
-        wm0: n0.kin.W_mer.Hint,
-        beta_opt0: n0.kin.BetaOpt.Hint,
-    ):
-        return beta_opt0 - np.atan2(wt1, wm0)
-
-
 class RepeatedStage(EquationBase):
     """0 - [Stator] - 1 = 2 - [Rotor] - 3"""
 

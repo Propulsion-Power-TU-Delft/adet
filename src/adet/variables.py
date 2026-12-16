@@ -125,6 +125,7 @@ class GeometricVariables(VariableEnum):
     BackClearance = VarSpec('back_clearance', 'm')
     MetalAngleHub = VarSpec('met_ang_hub', 'rad', -0.3, bounds=(-1.5, 1.5), scalar=True)
     MetalAngleTip = VarSpec('met_ang_tip', 'rad', -0.3, bounds=(-1.5, 1.5), scalar=True)
+    MetalAngleRms = VarSpec('met_ang_rms', 'rad', -0.3, bounds=(-1.5, 1.5), scalar=True)
     SolidityMidspan = VarSpec('solidity_mid', '', 1.0, scalar=True)
     MeridionalAngle = VarSpec('mer_angle', 'rad', 0.1, scalar=True)
     ClearanceByHeight = VarSpec('clearance_by_height', '')

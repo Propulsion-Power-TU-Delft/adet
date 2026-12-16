@@ -164,16 +164,68 @@ class IncidenceVDB(LossModel):
 
 
 class IncidenceGalvas(LossModel):
+    """
+    Galvas (1972) - Fortran program for predicting off-design performance of
+    centrifugal compressors, NASA TN D-7487, Eqs. (B40)-(B44).
+
+    Evaluated at the rms radius of the inlet, with the spanwise mean flow and the
+    metal angle at that radius (input MetalAngleRms). The blades block the
+    passage, the meridional velocity rises by
+    1 / b1 and the tangential velocity is unchanged, so the flow turns by
+
+        eps = atan((1 - b1) tan(beta) / (1 + b1 tan(beta)^2))
+
+    and enters the blades at beta_opt = beta - eps. The component of the
+    relative velocity normal to the blade at that angle is lost:
+
+        W_L = W sin(beta_opt - beta_metal),  dht = k_inc * W_L^2 / 2
+
+    Notation and deviations from the report:
+    - Angles from the meridional plane, beta = atan2(Wt, Wm) (negative for
+      forward rotation, same as the metal angle).
+    - The blockage uses the tangential thickness t / cos(beta_metal), as in
+      BladeBlockage, with t the thickness normal to the blade.
+    - The report loss is dht = W_L^2 / 2 (B44); inc_coeff0 is the f_inc
+      multiplier (1.0 reproduces the report).
+    - beta_opt is local to this model, it does not use the BetaOpt variable of
+      OptimalIncidence, which is based on the throat velocity.
+
+    Two-node equation across the impeller, e.g. `IncidenceGalvas(): (0, 1)`.
+    """
+
     def residual(
         self,
-        w0: n0.kin.W_mag.Hint,
-        beta0: n0.kin.FlowAngleRel.Hint,
-        beta_opt0: n0.kin.BetaOpt.Hint,
+        wm0: n0.kin.W_mer.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        omega: n0.kin.Omega.Hint,
+        r_hub0: n0.geo.Rhub.Hint,
+        r_tip0: n0.geo.Rtip.Hint,
+        metal_ang_rms0: n0.geo.MetalAngleRms.Hint,
+        bld_thick0: n0.geo.BldThick.Hint,
+        n_blades0: n0.geo.NumBlades.Hint,
         inc_coeff0: n0.oth.IncCoeff.Hint,
         dht_inc1: n1.loss.Dht_incidence.Hint,
     ):
-        lost_angle = safe_abs(beta_opt0 - beta0)
-        lost_wt = w0 * np.sin(lost_angle)
+        # RMS radius and spanwise mean quantities
+        r_rms = ((r_hub0**2 + r_tip0**2) / 2) ** 0.5
+        wm_rms = safe_mean(wm0)
+        wt_rms = safe_mean(vt0) - omega * r_rms
+        w_rms = (wm_rms**2 + wt_rms**2) ** 0.5
+
+        beta_rms = np.atan2(wt_rms, wm_rms)
+
+        # Open fraction of the pitch at the leading edge (B41)
+        b1 = 1 - n_blades0 * safe_mean(bld_thick0) / (
+            2 * np.pi * r_rms * np.cos(metal_ang_rms0)
+        )
+
+        # Flow turning due to blockage (B40) and optimum flow angle (B42)
+        tan_b = np.tan(beta_rms)
+        eps = np.atan((1 - b1) * tan_b / (1 + b1 * tan_b**2))
+        beta_opt = beta_rms - eps
+
+        # Lost velocity component (B43) and enthalpy loss (B44)
+        lost_wt = w_rms * np.sin(beta_opt - metal_ang_rms0)
 
         return dht_inc1 - inc_coeff0 * lost_wt**2 / 2
 
@@ -485,7 +537,8 @@ class EntranceDiffusionAungier(LossModel):
 
 
 class AungierChoking(LossModel):
-    """Eqs. (20)-(21), with x = 11 - 10 C_r A_th / A* (misprinted in the paper)"""
+    """Eqs. (20)-(21), with x = 11 - 10 C_r A_th / A* (misprinted in the paper).
+    The inlet area uses the metal angle at the rms radius (MetalAngleRms)."""
 
     def residual(
         self,
@@ -493,11 +546,11 @@ class AungierChoking(LossModel):
         area_thr: n0.geo.ThroatArea.Hint,
         rhub0: n0.geo.Rhub.Hint,
         rtip0: n0.geo.Rtip.Hint,
-        metal_ang0: n0.geo.MetalAngle.Hint,
+        metal_ang_rms0: n0.geo.MetalAngleRms.Hint,
         w0: n0.kin.W_mag.Hint,
         Dht_chk: n1.loss.Dht_choking.Hint,
     ):
-        area_in = np.pi * (rtip0**2 - rhub0**2) * np.cos(safe_mean(metal_ang0))
+        area_in = np.pi * (rtip0**2 - rhub0**2) * np.cos(metal_ang_rms0)
         ratio = area_in / area_thr
         contraction = safe_min(ratio**0.5, 1 - (ratio - 1) ** 2)
 
