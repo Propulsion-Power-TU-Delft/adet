@@ -1,10 +1,5 @@
-"""Performance validation of NASA's High Efficiency centrifugal compressor
-impeller, baseline plastic/metal inlet tests (TD00, 12 mil exit clearance).
-
-Compared with the total pressure and temperature ratios of the test at
-station 30, and with the CFD of Robles Vega et al. (2024) at the same station
-(impeller exit, 90, 95 and 100% speeds).
-"""
+"""NASA HECC impeller: performance at station 30 against the plastic inlet tests
+(TD00, 12 mil exit clearance) and the CFD of Robles Vega et al. (2024)."""
 
 import logging
 
@@ -206,12 +201,19 @@ EQS_WITH_LOSSES = {
 }
 
 # *** Geometry
-R_HUB = 0.04064
-R_TIP = 0.1076833
-R_OUT = 0.2159
-H_OUT = 0.01524
-NUM_BLADES = 15
-TIP_CL_OUT = Quantity(0.3048, 'mm')  # Exit tip clearance, 12 mil
+# Sources in the HECC data archive:
+#   Read-Me: HECC Data Read-Me.pdf, NASA/TM-20240003692/REV1
+#   CR: NASA/CR-2014-218114/REV1 (Medic et al.)
+#   Design-intent / as-manufactured: impeller blade coordinates of those names
+R_HUB = 0.0404368  # 1.592 in, as-manufactured LE hub radius, Read-Me Table 3
+R_TIP = 0.1076833  # 8.479 in diameter / 2, CR Table 2
+R_OUT = 0.2159  # 8.5 in, nominal; Read-Me Table 3 average exit radius 8.497 / 8.481
+H_OUT = 0.01524  # 0.600 in, as-manufactured blade height, Read-Me Table 3
+NUM_BLADES = 15  # Main blades (and as many splitters), Read-Me Table 3
+TIP_CL_OUT = Quantity(0.3048, 'mm')  # Exit tip clearance, 12 mil, Read-Me Table 3
+# Exact origin not found. Fits to the leading edge camber of the blade
+# coordinates give about 29, 44, 57 deg (design intent) and 27, 39, 55 deg
+# (as manufactured)
 METAL_ANGLE = np.radians([-33, -44, -56])  # Hub, mid, tip
 # Metal angle at the rms radius, the spanwise distribution being linear in radius
 METAL_ANGLE_RMS = np.interp(
@@ -219,9 +221,9 @@ METAL_ANGLE_RMS = np.interp(
     np.linspace(R_HUB, R_TIP, len(METAL_ANGLE)),
     METAL_ANGLE,
 )
-METAL_ANGLE_OUT = np.radians(-30)
-T_TE = (0.000889 + 0.003175) / 2  # Mean trailing edge thickness
-BLD_THICK_IN = np.array([0.003048, 0.000762])  # Inlet thickness, hub and tip
+METAL_ANGLE_OUT = np.radians(-30)  # Backsweep, Read-Me Table 3
+T_TE = (0.000889 + 0.003175) / 2  # Mean trailing edge thickness. Source not found
+BLD_THICK_IN = np.array([0.003048, 0.000762])  # Inlet, hub and tip. Source not found
 # Thickness at the rms radius, linear from hub to tip
 BLD_THICK_RMS = np.interp(
     np.sqrt((R_HUB**2 + R_TIP**2) / 2), [R_HUB, R_TIP], BLD_THICK_IN
@@ -230,12 +232,15 @@ WAKE_FRAC = 0.3  # Wake fraction of the mixing loss, constant
 
 # Slip coefficient
 SLIP_COEFF = 3.2
-SPLITTER_LEN_FRAC = 0.75  # Fraction of length occupied by splitters
+# Fraction of length occupied by splitters: splitter / main meridional length of
+# the as-manufactured blade coordinates
+SPLITTER_LEN_FRAC = 0.69
 
 # *** Vaneless diffuser up to station 30: linear pinch from the impeller exit
+# Impeller exit rating plane, radius and span: Read-Me Table 6
 R_30 = Quantity(9.108, 'inch').to('m').magnitude
 H_30 = Quantity(0.481, 'inch').to('m').magnitude
-NUM_DIFF_STEPS = 4  # Radial steps of the Stanitz model
+NUM_DIFF_STEPS = 2  # Radial steps of the Stanitz model
 DIFF_R = np.linspace(R_OUT, R_30, NUM_DIFF_STEPS + 1)
 DIFF_H = np.linspace(H_OUT, H_30, NUM_DIFF_STEPS + 1)
 DIFF_FRIC_CONST = 0.015  # k_diff
@@ -277,7 +282,7 @@ for perc in HECC_CFD_SPEEDS:
 # summed over THROAT_STRIPS spanwise strips of the inlet height. Radius, metal
 # angle (hub, mid, tip) and thickness (hub, tip) linear along the span, taken at
 # the strip centres
-THROAT_STRIPS = 10
+THROAT_STRIPS = 20
 
 
 def _strip_centres(distr: np.ndarray) -> np.ndarray:
@@ -299,8 +304,9 @@ THROAT_AREA = (
     )
 )
 # WARN: Hardcode to match design spdl choking
-THROAT_AREA = 0.02
+THROAT_AREA *= 1.03
 
+# Standard day, Read-Me Section 5.2
 PT_IN = Quantity(14.696, 'psi').to('Pa').magnitude
 TT_IN = Quantity(518.67, 'degR').to('K').magnitude
 
@@ -359,7 +365,7 @@ impeller = BladeRow(
         n1.geo.Height: H_OUT,
         n1.geo.MetalAngle: METAL_ANGLE_OUT,
         n1.geo.BldThick: T_TE,
-        n1.geo.MerChord: Quantity(1.0, 'm'),  # TODO: Check
+        n1.geo.MerChord: Quantity(1.0, 'm'),  # TODO: Adjust or compute
         # Hub LE (x = -0.063 in) to hub TE (x = 5.257 in), main blade section01 of
         # the NASA archive: As-Manufactured Impeller Coordinates (Hot, With Fillets)
         n1.geo.AxialLength: Quantity(5.320, 'inch'),
@@ -368,14 +374,20 @@ impeller = BladeRow(
         n1.geo.SplitterLengthFrac: SPLITTER_LEN_FRAC,
         # > Loss coefficients contributors
         n0.oth.IncCoeff: 1.0,  # Galvas
-        n0.geo.TipClearance: Quantity(0.235585, 'mm'),
+        # Inlet, 9.7 mil: mean of channel TCIN1 in the TD00 12 mil tests
+        # (plastic inlet)
+        n0.geo.TipClearance: Quantity(0.2463, 'mm'),
         n1.geo.TipClearance: TIP_CL_OUT,
+        # Surface finish 0.06 mil = 1.524 micron, CR Table 1 (rig), taken as rms.
+        # Peak to valley height of a sine profile = rms * 2 sqrt(2) = rms / 0.3535
         n1.geo.AbsRoughness: Quantity(1.524 / 0.3535, 'micron'),
         n1.oth.SlipFactCoeff: SLIP_COEFF,
         # Parasitic losses
         # Impeller backface clearance, from CAD
         n1.geo.BackClearance: Quantity(3.74, 'mm'),
-        n1.geo.MerLength: Quantity(8.234, 'inch'),  # Leakage gap length
+        # Leakage gap length: meridional length of the design-intent main blade
+        # at mid span (section 06)
+        n1.geo.MerLength: Quantity(8.234, 'inch'),
         n1.oth.DiffusionCoeff: 0.7,
         # Constant wake fraction: equal ends of the ramp, whose position
         # (ChokeMassflow, WakeFracThres) is then irrelevant
@@ -420,7 +432,10 @@ ntw = ComponentNetwork(
     fluid_settings=fluid_settings,
     inlet=inlet,
     backend=CasadiSystem(num_span=1),
-    components=[impeller, *diffuser_steps],
+    components=[
+        impeller,
+        *diffuser_steps,
+    ],
 )
 
 # Station 30: outlet of the last diffuser step
