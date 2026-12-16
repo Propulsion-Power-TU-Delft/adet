@@ -15,14 +15,12 @@ from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 from adet.deviation import BackstromSlip, ZeroDeviation
 from adet.equations.base_equation import EquationConfig, LossApplier
-from adet.equations.control_volumes import (
-    ChokingArea,
-    OptimalIncidence,
-)
+from adet.equations.control_volumes import ChokingArea
 from adet.equations.definitions import (
     EffectiveBladeNumber,
     IsentropicProperties,
 )
+from adet.equations.fundamental import HalfClearanceBlockage
 from adet.equations.geometrical import (
     AnnularThroat,
     HydraulicQuantities,
@@ -112,6 +110,10 @@ fluid_settings = FluidSettings(
 
 
 class LossPicker(LossApplier):
+    """The internal losses come off the total enthalpy at the inlet entropy,
+    which fixes the outlet total pressure. The parasitic work adds to the work
+    input, not to the entropy rise"""
+
     config = EquationConfig(
         input_pair=cp.PSmass_INPUTS,
         out_properties=(thrm.Enthalpy,),
@@ -120,7 +122,6 @@ class LossPicker(LossApplier):
     def residual(
         self,
         s0: n0.stc.Entropy.Hint,
-        s1: n1.stc.Entropy.Hint,
         ht0: n0.tot.Enthalpy.Hint,
         ht1: n1.tot.Enthalpy.Hint,
         dht_skin1: n1.loss.Dht_skin.Hint,
@@ -128,36 +129,28 @@ class LossPicker(LossApplier):
         dht_clearance1: n1.loss.Dht_clearance.Hint,
         dht_mixing1: n1.loss.Dht_mixing.Hint,
         dht_incidence1: n1.loss.Dht_incidence.Hint,
-        dht_leakage1: n1.loss.Dht_leakage.Hint,
-        dht_recirc1: n1.loss.Dht_recirculation.Hint,
-        dht_disk1: n1.loss.Dht_disk.Hint,
         dht_choking1: n1.loss.Dht_choking.Hint,
-        T_is1: n1.oth.Tis_tot.Hint,
+        dht_disk1: n1.loss.Dht_disk.Hint,
+        dht_recirc1: n1.loss.Dht_recirculation.Hint,
+        dht_leakage1: n1.loss.Dht_leakage.Hint,
         eta_tt1: n1.ndim.EtaTT.Hint,
         pt1: n1.tot.Pressure.Hint,
     ):
-        # Channel losses
         dht_int = (
-            0.0
-            + dht_skin1
+            dht_skin1
             + dht_incidence1
             + dht_mixing1
             + dht_loading1
-            + dht_choking1
             + dht_clearance1
-            # + dht_lost1
+            + dht_choking1
         )
-        # Parasitic work: adds to the work input, not to the entropy rise
+
         dht_ext = dht_disk1 + dht_recirc1 + dht_leakage1
 
         tot_hmass_is1 = self.eos(pt1, s0)
-
-        delta_s = dht_int / T_is1
-
         work = ht1 - ht0
 
-        # Residuals
-        r1 = s1 - (s0 + delta_s)
+        r1 = tot_hmass_is1 - (ht1 - dht_int)
         r2 = (work + dht_ext) * eta_tt1 - (tot_hmass_is1 - ht0)
 
         return r1, r2
@@ -172,22 +165,19 @@ EQS_ISENTROPIC = {
 }
 
 EQS_WITH_LOSSES = {
-    # *** SLIP
+    # *** Slip
     BackstromSlip(): (0, 1),
     HydraulicQuantities(): (0, 1),
-    # *** Auxiliary
-    OptimalIncidence(): 0,
-    # *** LOSS MODELS
+    # *** Internal losses
     IncidenceGalvas(): (0, 1),
     BladeLoadingCoppage(): (0, 1),
     SkinFrictionJansen(): (0, 1),
     MixingJohnstonDean(): 1,
     ClearanceJansen(): (0, 1),
-    DiskFricDailyNece(): (0, 1),
-    RecirculationGalvas(): (0, 1),
     AungierChoking(): (0, 1),
-    # ClearanceBrasz(): (0, 1),
-    # RecirculationOh(): (0, 1),
+    # *** External losses
+    DiskFricDailyNece(): 1,
+    RecirculationGalvas(): (0, 1),
     LeakageAungier(): (0, 1),
 }
 
@@ -233,6 +223,12 @@ START_MASSFLOW = SPEED_LINES[START_RPM][0]
 # *** Metal angle definition, negative is backswept
 METAL_ANGLE = -np.array(
     [GEO[f'beta1_{span}'].to('rad').magnitude for span in ('hub', 'mid', 'tip')]
+)
+# Metal angle at the rms radius, the spanwise distribution being linear in radius
+METAL_ANGLE_RMS = np.interp(
+    np.sqrt((R_HUB**2 + R_TIP**2) / 2),
+    np.linspace(R_HUB, R_TIP, len(METAL_ANGLE)),
+    METAL_ANGLE,
 )
 BLADE_THICKNESS = np.full(2, GEO['t_le'].to('m').magnitude)
 
@@ -316,6 +312,7 @@ impeller = BladeRow(
         n0.geo.MetalAngle: angle_distr[NUM_SPAN // 2],
         n0.geo.MetalAngleHub: METAL_ANGLE[0],
         n0.geo.MetalAngleTip: METAL_ANGLE[-1],
+        n0.geo.MetalAngleRms: METAL_ANGLE_RMS,
         n0.geo.BldThick: np.average(thick_distr),
         # *** Node 1 ***
         # > Geometry
@@ -326,6 +323,7 @@ impeller = BladeRow(
         n1.geo.ThickByPitch: GEO['t_te'].to('m').magnitude
         / (2 * np.pi * R_EXIT / NUM_BLADES),
         n1.geo.MerChord: GEO['axial_length'],
+        n1.geo.AxialLength: GEO['axial_length'],
         n1.geo.MerLength: GEO['mer_length'],  # Leakage gap length
         n1.geo.NumBlades: NUM_BLADES,
         n1.geo.NumSplitters: 0,
@@ -355,6 +353,8 @@ impeller = BladeRow(
         # LeadingEdgeThroat(): 0,
         ChokingArea(): 0,
         AnnularThroat(): 0,
+        # Passage area of the exit flow, half the tip clearance included
+        HalfClearanceBlockage(): 1,
         # Definitions
         # WorkCoefficient(): (0, 1),
         **EQS_ISENTROPIC,
