@@ -346,13 +346,11 @@ class RecirculationGalvas(LossModel):
         u1: n1.kin.BladeSpeed.Hint,
         w1: n1.kin.W_mag.Hint,
         w_tip0: n0.kin.W_tip.Hint,
-        n_bl1: n1.geo.NumBlades.Hint,
-        n_spl1: n1.geo.NumSplitters.Hint,
+        n_bl_eff1: n1.geo.NumBladesEff.Hint,
         diff_coeff1: n1.oth.DiffusionCoeff.Hint,
     ):
-        tot_blades = n_bl1 + n_spl1
         diff_fact = _diffusion_factor_coppage(
-            w1, w_tip0, ht1 - ht0, u1, rtip0, rmid1, tot_blades, diff_coeff1
+            w1, w_tip0, ht1 - ht0, u1, rtip0, rmid1, n_bl_eff1, diff_coeff1
         )
         dht = 0.02 * np.sqrt(np.tan(alpha)) * diff_fact * u1**2
 

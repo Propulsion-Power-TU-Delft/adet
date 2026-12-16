@@ -22,3 +22,5 @@ D_f &= 1-\frac{W_1}{W_{tip,0}} + \frac{k\,(h_{t,1}-h_{t,0})}{U_1^2}\,\frac{W_1/W
 \Delta h_{bl} &= 0.05\,(D_f\,U_1)^2
 \end{aligned}
 $$
+
+$Z$ is the effective blade number, the splitters weighted by their length relative to the main blades.

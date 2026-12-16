@@ -9,7 +9,7 @@ Backflow at the impeller outlet at low flow rates.
 
 ## Recirculation (Coppage)
 
-*Class:* {py:class}`adet.losses.compressors.centrifugal.RecirculationCoppage`
+*Class:* {py:class}`adet.losses.compressors.centrifugal.RecirculationGalvas`
 
 *Machine type:* Radial
 
@@ -21,7 +21,7 @@ $$
 \Delta h_{rc} = 0.02\,\sqrt{\tan\alpha_2}\;D_f\,U_2^2
 $$
 
-with $D_f$ as in the blade-loading model and $k=0.75$ (0.60 with splitters).
+with $D_f$ as in the [blade-loading model](blade_loading.md), including its effective blade number $Z$. The report takes $k=0.75$ (0.60 with splitters).
 
 ## Recirculation (Oh et al.)
 

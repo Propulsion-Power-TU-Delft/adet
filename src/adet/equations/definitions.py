@@ -80,13 +80,17 @@ class MeridionalVelocityRatio(EquationBase):
 
 
 class EffectiveBladeNumber(EquationBase):
+    """Splitters weighted by their length relative to the main blades, Aungier
+    (2000) Eq. (4-11), also the mean blade length of Backstrom (2006)"""
+
     def residual(
         self,
         n_blades0: n0.geo.NumBlades.Hint,
+        split_len0: n0.geo.SplitterLengthFrac.Hint,
         n_splitters0: n0.geo.NumSplitters.Hint,
         n_blades_eff0: n0.geo.NumBladesEff.Hint,
     ):
-        return n_blades_eff0 - (n_blades0 + 0.75 * n_splitters0)
+        return n_blades_eff0 - (n_blades0 + split_len0 * n_splitters0)
 
 
 class IsentropicProperties(EquationBase):
