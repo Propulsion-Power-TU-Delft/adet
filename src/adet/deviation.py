@@ -14,6 +14,7 @@ from adet.equations.utils import (
     get_midspan_idx,
     safe_abs,
     safe_if_else,
+    safe_max,
 )
 from adet.variables import NodeVariables, ThermoVariables
 
@@ -51,6 +52,22 @@ class ZeroMidspanDeviation(DeviationModel):
 
 
 class BackstromSlip(DeviationModel):
+    """
+    von Backstrom (2006) - A Unified Correlation for Slip Factor in Centrifugal
+    Impellers, J. Turbomach. 128, 1-10.
+
+    - r1: blade solidity c / s_e = Z (1 - RR) / (2 pi cos beta_2b), Eq. (9),
+        RR = r_1 / r_2 the radius ratio of each stream tube, limited to RR >= 0.5
+        (RR_MIN): "if RR < 0.5, then RR = 0.5", leading edges inward of
+        RR = 0.5 do not contribute to the control of slip (p. 7, Figs. 13-14)
+    - r2: slip factor sigma = 1 - 1 / (1 + F_0 (c / s_e) sqrt(cos beta_2b)),
+        Eq. (13), F_0 = SlipFactCoeff (5.0 in the paper)
+    - r3: exit velocity triangle, slip velocity (1 - sigma) U_2 (Wiesner
+        definition, Eq. (12))
+    """
+
+    RR_MIN = 0.5  # Lower limit of the radius ratio, von Backstrom (2006) p. 7
+
     def residual(
         self,
         slip1: n1.oth.SlipFactor.Hint,
@@ -67,7 +84,7 @@ class BackstromSlip(DeviationModel):
     ):
         tot_blades = n_bl1 + n_split1
 
-        radius_ratio = rr0 / rr1
+        radius_ratio = safe_max(rr0 / rr1, self.RR_MIN)
         r1 = eff_solid1 - (
             (1 - radius_ratio) * tot_blades / (2 * np.pi * np.cos(metal_ang1))
         )
