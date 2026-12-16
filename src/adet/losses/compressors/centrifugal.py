@@ -56,8 +56,9 @@ class CompressorShapeFactor(EquationBase):
 class BladeLoadingCoppage(LossModel):
     def residual(
         self,
-        ht0: n0.tot.Enthalpy.Hint,
-        ht1: n1.tot.Enthalpy.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        u0: n0.kin.BladeSpeed.Hint,
         rtip0: n0.geo.Rtip.Hint,
         rmid1: n1.geo.Rmid.Hint,
         u1: n1.kin.BladeSpeed.Hint,
@@ -68,7 +69,7 @@ class BladeLoadingCoppage(LossModel):
         dht_load1: n1.loss.Dht_loading.Hint,
     ):
         w_ratio = w1 / w_tip0
-        work = ht1 - ht0
+        work = u1 * vt1 - u0 * vt0  # Euler work
         r_ratio = rtip0 / rmid1
         diff_fact = (
             1
@@ -299,8 +300,9 @@ class RecirculationCoppage(LossModel):
         self,
         dht_recirc1: n1.loss.Dht_recirculation.Hint,
         alpha: n1.kin.FlowAngleAbs.Hint,
-        ht0: n0.tot.Enthalpy.Hint,
-        ht1: n1.tot.Enthalpy.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        u0: n0.kin.BladeSpeed.Hint,
         rtip0: n0.geo.Rtip.Hint,
         rmid1: n1.geo.Rmid.Hint,
         u1: n1.kin.BladeSpeed.Hint,
@@ -310,7 +312,7 @@ class RecirculationCoppage(LossModel):
         rc_coeff1: n1.oth.RecircDiffCoeff.Hint,
     ):
         w_ratio = w1 / w_tip0
-        work = ht1 - ht0
+        work = u1 * vt1 - u0 * vt0
         r_ratio = rtip0 / rmid1
         diff_fact = (
             1
@@ -341,7 +343,9 @@ class RecirculationOh(LossModel):
                     direction
     - W_1t       -> W_tip, inlet relative velocity at the tip
     - W_2, U_2   -> W_mag and BladeSpeed at the impeller outlet
-    - dh_Euler   -> ht1 - ht0, the Euler work (no parasitic loss in ht1)
+    - dh_Euler   -> U_2 V_t2 - U_1 V_t1, the Euler work from the velocity
+                    triangles (= ht1 - ht0 with EulerEquation; still the Euler
+                    work if parasitic losses are added to the outlet enthalpy)
     - D_1t / D_2 -> Rtip at the inlet / Rmid at the outlet
     - Z          -> NumBladesEff
     - k          -> RecircDiffCoeff, 0.75 in the paper; separate from the
@@ -357,8 +361,9 @@ class RecirculationOh(LossModel):
         w1: n1.kin.W_mag.Hint,
         u1: n1.kin.BladeSpeed.Hint,
         n_bl_eff1: n1.geo.NumBladesEff.Hint,
-        ht0: n0.tot.Enthalpy.Hint,
-        ht1: n1.tot.Enthalpy.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        u0: n0.kin.BladeSpeed.Hint,
         rtip0: n0.geo.Rtip.Hint,
         rmid1: n1.geo.Rmid.Hint,
         alpha1: n1.kin.FlowAngleAbs.Hint,
@@ -366,7 +371,7 @@ class RecirculationOh(LossModel):
         dht_recirc1: n1.loss.Dht_recirculation.Hint,
     ):
         w_ratio = w1 / w_tip0
-        work = ht1 - ht0
+        work = u1 * vt1 - u0 * vt0  # Euler work
         r_ratio = rtip0 / rmid1
         diff_fact = (
             1
@@ -417,14 +422,16 @@ class LeakageLostWork(LossModel):
     def residual(
         self,
         work_loss_coeff: n1.oth.WorkLossCoeff.Hint,
-        ht0: n0.tot.Enthalpy.Hint,
-        ht1: n1.tot.Enthalpy.Hint,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        u0: n0.kin.BladeSpeed.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
         cl0: n0.geo.TipClearance.Hint,
         cl1: n1.geo.TipClearance.Hint,
         hgt1: n1.geo.Height.Hint,
         dht_lost1: n1.loss.Dht_lost.Hint,
     ):
-        work = ht1 - ht0
+        work = u1 * vt1 - u0 * vt0  # Euler work
         clearance = (cl0 + cl1) / 2
 
         dht_leakage_lost = work_loss_coeff * work * clearance / hgt1
