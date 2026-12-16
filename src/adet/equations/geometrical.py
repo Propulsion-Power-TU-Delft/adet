@@ -508,38 +508,44 @@ class HydraulicQuantities(EquationBase):
         rtip0: n0.geo.Rtip.Hint,
         rhub0: n0.geo.Rhub.Hint,
         hgt1: n1.geo.Height.Hint,
-        mer_chord1: n1.geo.MerChord.Hint,
+        ax_len1: n1.geo.AxialLength.Hint,
         metal_hub0: n0.geo.MetalAngleHub.Hint,
         metal_tip0: n0.geo.MetalAngleTip.Hint,
         metal_ang1: n1.geo.MetalAngle.Hint,
-        n_bl_eff1: n1.geo.NumBladesEff.Hint,
+        n_main: n1.geo.NumBlades.Hint,
+        n_split: n1.geo.NumSplitters.Hint,
         hyd_diam1: n1.geo.HydDiam.Hint,
         hyd_len1: n1.geo.HydLen.Hint,
     ):
+        cosB1_avg = (np.cos(metal_tip0) + np.cos(metal_hub0)) / 2
+
         hyd_L = (
             np.pi
             / 8
-            * (2 * rr1 - (rtip0 + rhub0) - hgt1 + 2 * mer_chord1)
-            * (4 / ((np.cos(metal_tip0) + np.cos(metal_hub0)) + 2 * np.cos(metal_ang1)))
+            * (2 * rr1 - (rtip0 + rhub0) - hgt1 + 2 * ax_len1)
+            * (2 / (cosB1_avg + np.cos(metal_ang1)))
         )
 
-        metal_cos_sum = np.cos(metal_tip0) + np.cos(metal_hub0)
-        hyd_D = (
-            2
+        # Outlet: main and splitter blades are both present
+        n_bl_out = n_main + n_split
+        hyd_D_out = (
+            4
             * rr1
-            * (
-                (
-                    np.cos(metal_ang1)
-                    / (n_bl_eff1 / np.pi + 2 * rr1 * np.cos(metal_ang1) / hgt1)
-                )
-                + (0.5 * (rtip0 / rr1 + rhub0 / rr1) * (metal_cos_sum / 2))
-                / (
-                    n_bl_eff1 / np.pi
-                    + ((2 * (rtip0 + rhub0)) / (2 * (rtip0 - rhub0)))
-                    * (metal_cos_sum / 2)
-                )
-            )
+            * np.cos(metal_ang1)
+            / (n_bl_out / np.pi + 2 * rr1 * np.cos(metal_ang1) / hgt1)
         )
+
+        # Inlet: only the main blades are at the leading edge
+        n_bl_in = n_main
+        tip_hub_ratio = (rtip0 + rhub0) / (rtip0 - rhub0)
+        hyd_D_in = (
+            2
+            * (rtip0 + rhub0)
+            * cosB1_avg
+            / (n_bl_in / np.pi + tip_hub_ratio * cosB1_avg)
+        )
+
+        hyd_D = 0.5 * (hyd_D_out + hyd_D_in)
 
         r1 = hyd_len1 - hyd_L
         r2 = hyd_diam1 - hyd_D
