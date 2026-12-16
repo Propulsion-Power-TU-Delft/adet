@@ -537,12 +537,12 @@ class HydraulicQuantities(EquationBase):
 
         # Inlet: only the main blades are at the leading edge
         n_bl_in = n_main
-        tip_hub_ratio = (rtip0 + rhub0) / (rtip0 - rhub0)
+        r_sum_ratio = (rtip0 + rhub0) / (rtip0 - rhub0)
         hyd_D_in = (
             2
             * (rtip0 + rhub0)
             * cosB1_avg
-            / (n_bl_in / np.pi + tip_hub_ratio * cosB1_avg)
+            / (n_bl_in / np.pi + r_sum_ratio * cosB1_avg)
         )
 
         hyd_D = 0.5 * (hyd_D_out + hyd_D_in)
