@@ -56,18 +56,16 @@ def hecc_cfd_data(perc_speed: float) -> DataFrame:
     """Return the CFD speedline of the HECC with the vaneless diffuser at
     `perc_speed` (fraction of the design corrected speed), sorted by mass flow.
 
-    Steady RANS single passage (ADS Code Leo) of Robles Vega et al. (2024),
-    "NASA HECC Geometry and Performance Review Part 1". Inlet at 101325 Pa and
-    288.15 K, so the mass flow `MDOT` [kg/s] is also the corrected one. The
-    impeller quantities (`PR_IMP`, `TR_IMP`, `ETA_IMP`, total-to-total) are at
-    the passage outflow, the impeller exit rating station (3 in the paper, 30
-    in the test data, R = 9.108 in); the stage ones (`PR_STAGE`, `TR_STAGE`,
+    CFD of Neri et al. (2026), "CFD Investigation of the NASA High-Efficiency
+    Vaneless Centrifugal Compressor Under Steady and Rotating-Stall
+    Conditions", ASME GT2026-175433, on the metal inlet geometry. Inlet at
+    101325 Pa and 288.15 K, so the mass flow `MDOT` [kg/s] is also the
+    corrected one. The impeller quantities (`PR_IMP`, `TR_IMP`, `ETA_IMP`,
+    total-to-total) are at the passage outflow, the impeller exit rating
+    station 3 (R = 9.108 in); the stage ones (`PR_STAGE`, `TR_STAGE`,
     `ETA_STAGE`) at the outlet of the exit duct.
     """
-    path = (
-        FILE.parent
-        / f'HECC_vaneless_CFD_RoblesVega2024_{round(perc_speed * 100)}pct.csv'
-    )
+    path = FILE.parent / f'HECC_vaneless_CFD_Neri2026_{round(perc_speed * 100)}pct.csv'
     if not path.exists():
         raise ValueError(
             f'No CFD data for speedline at {perc_speed:.0%} of design speed'

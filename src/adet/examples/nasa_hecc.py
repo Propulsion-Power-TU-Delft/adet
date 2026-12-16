@@ -1,14 +1,13 @@
-"""NASA HECC impeller: performance at station 30 against the plastic inlet tests
-(TD00, 12 mil exit clearance) and the CFD of Robles Vega et al. (2024)."""
+"""NASA HECC impeller: performance at station 3 against the plastic inlet tests
+(TD00, 12 mil exit clearance) and the CFD of Neri et al. (2026)."""
 
 import logging
-import shutil
-import subprocess
 from pathlib import Path
 
 import CoolProp as cp
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import font_manager
 from pint import Quantity
 
 from adet.assemblers import CasadiSystem
@@ -31,7 +30,6 @@ from adet.equations.geometrical import (
 from adet.equations.nondimensional import (
     TotalTotalPressureRatio,
 )
-from adet.fluid.algebraic_eos import IdealGasState
 from adet.fluid.settings import FluidSettings
 from adet.losses.basic import IsentropicLink
 from adet.losses.compressors.centrifugal import (
@@ -72,24 +70,23 @@ n0 = NodeVariables(0)
 n1 = NodeVariables(1)
 
 
-# Same style as the paper figures: LaTeX text, else the Computer Modern of
-# matplotlib when the LaTeX fonts of usetex (cm-super) are missing
-USETEX = (
-    shutil.which('kpsewhich') is not None
-    and subprocess.run(
-        ['kpsewhich', 'type1ec.sty'], capture_output=True, text=True
-    ).stdout.strip()
-    != ''
-)
+# Paper figures at their printed size, in the fonts of the paper: TeX Gyre
+# Termes (Times) for the text, STIX (Times-like) for the math
+TEXT_WIDTH = 523.53 / 72.27  # Text width of the paper [in]
+TEX_GYRE = Path('/usr/share/texmf/fonts/opentype/public/tex-gyre')
+for _font in TEX_GYRE.glob('texgyretermes-*.otf'):
+    font_manager.fontManager.addfont(str(_font))
 setup_mpl(
     {
         'font.family': 'serif',
-        'font.size': 19,
-        **(
-            {'text.usetex': True}
-            if USETEX
-            else {'font.serif': ['cmr10'], 'axes.formatter.use_mathtext': True}
-        ),
+        'font.serif': ['TeX Gyre Termes', 'Times New Roman', 'DejaVu Serif'],
+        'mathtext.fontset': 'stix',
+        'font.size': 10,
+        'axes.labelsize': 10,
+        'axes.titlesize': 10,
+        'xtick.labelsize': 9,
+        'ytick.labelsize': 9,
+        'legend.fontsize': 9,
     }
 )
 
@@ -106,41 +103,13 @@ thrm = ThermoVariables()
 # Experimental speedlines, baseline plastic inlet
 PERC_SPEEDS = [0.75, 0.85, 0.9, 0.95, 1.0]
 
-# Gamma of the gas of each speedline: measured at the inlet (00) and at station
-# 30 (03), averaged over the experimental points of the speedline
-R_GAS = 287
-GAMMA_BY_RPM = {}
-for _perc in PERC_SPEEDS:
-    _data = hecc_speedline_data(_perc)
-    GAMMA_BY_RPM[_perc * HECC_DESIGN_RPM] = float(
-        (0.5 * (_data['GAMMA00'] + _data['GAMMA03'])).mean()
-    )
-
-
-def gamma_at(rpm: float) -> float:
-    return GAMMA_BY_RPM[min(GAMMA_BY_RPM, key=lambda r: abs(r - rpm))]
-
-
-def cp_at(rpm: float) -> float:
-    """J / kg / K, of the ideal gas of the speedline"""
-    return gamma_at(rpm) * R_GAS / (gamma_at(rpm) - 1)
-
-
-# The network is built with the gas of the 85% speed (START_RPM below); the gas
-# is changed, and the network rebuilt, at each speedline
-ideal_state = IdealGasState(gamma_at(PERC_SPEEDS[1] * HECC_DESIGN_RPM), R_GAS, 2e-5)
-
-
-def set_gas(rpm: float):
-    """Switch the ideal gas to the gamma of the speedline (rebuild the network)"""
-    ideal_state.cvmass = R_GAS / (gamma_at(rpm) - 1)
-    ideal_state.cpmass = ideal_state.cvmass * gamma_at(rpm)
-
-
+# Real gas air, Helmholtz equation of state of CoolProp
 abs_state = DebugAbstractState('HEOS', 'Air')
+# Separate state for the post-processing, outside the solver
+post_state = cp.AbstractState('HEOS', 'Air')
 
 fluid_settings = FluidSettings(
-    fluid_state=ideal_state,
+    fluid_state=abs_state,
     update_variables=(
         thrm.Pressure,
         thrm.Temperature,
@@ -254,13 +223,15 @@ SLIP_COEFF = 3.2
 # the as-manufactured blade coordinates
 SPLITTER_LEN_FRAC = 0.69
 
-# *** Vaneless diffuser up to station 30: linear pinch from the impeller exit
+# *** Vaneless diffuser up to station 3 (impeller exit rating plane, at the end
+# of the shroud pinch, Harrison et al. 2023 Fig. 4): linear pinch from the
+# impeller exit
 # Impeller exit rating plane, radius and span: Read-Me Table 6
-R_30 = Quantity(9.108, 'inch').to('m').magnitude
-H_30 = Quantity(0.481, 'inch').to('m').magnitude
+R_3 = Quantity(9.108, 'inch').to('m').magnitude
+H_3 = Quantity(0.481, 'inch').to('m').magnitude
 NUM_DIFF_STEPS = 2  # Radial steps of the Stanitz model
-DIFF_R = np.linspace(R_OUT, R_30, NUM_DIFF_STEPS + 1)
-DIFF_H = np.linspace(H_OUT, H_30, NUM_DIFF_STEPS + 1)
+DIFF_R = np.linspace(R_OUT, R_3, NUM_DIFF_STEPS + 1)
+DIFF_H = np.linspace(H_OUT, H_3, NUM_DIFF_STEPS + 1)
 DIFF_FRIC_CONST = 0.015  # k_diff
 # Hydraulic diameter of the impeller exit passage
 _pass_width = 2 * np.pi * R_OUT / (2 * NUM_BLADES) - T_TE
@@ -269,10 +240,10 @@ DIFF_HYD_DIAM = 4 * _pass_width * H_OUT / (2 * (_pass_width + H_OUT))
 # *** Experimental speedlines, baseline plastic inlet, all in corrected values
 MASS_OFFSET = 0.05  # Lower mass flow margin below the experimental and CFD minimum
 # Upper mass flows past the experiment and the CFD, to reach the model's choke:
-# each speedline is stopped where its pressure ratio has dropped by more than
-# MAX_PR_DROP below its peak (see stop_at_choke)
+# each speedline is stopped where its pressure ratio steepens, just before the
+# choking drop (see stop_at_choke)
 CHOKE_SEARCH = 0.1
-MAX_PR_DROP = 1.5
+CHOKE_SLOPE_FACTOR = 15
 
 
 EXP_DATA = {}
@@ -280,20 +251,21 @@ for perc in PERC_SPEEDS:
     data = hecc_speedline_data(perc).sort_values('MDOTC')
     EXP_DATA[perc * HECC_DESIGN_RPM] = {
         'massflows': Quantity(data['MDOTC'].to_numpy(), 'lb/s').to('kg/s').magnitude,
-        # Total pressure ratio and total temperature rise ratio (Tt - Tt0) / Tt0
-        # at the impeller exit rating station (30)
+        # Total pressure and temperature ratios at station 3, the impeller exit
+        # rating station (channels ending in 30 in the data). TTR30 is the rise
+        # (Tt3 - Tt0) / Tt0, hence the ratio 1 + TTR30
         'TPR': data['TPR30'].to_numpy(),
-        'TTR': data['TTR30'].to_numpy(),
+        'TTR': 1 + data['TTR30'].to_numpy(),
     }
 
-# *** CFD speedlines (Robles Vega et al., 2024), impeller exit = station 30
+# *** CFD speedlines (Neri et al., 2026, metal inlet), impeller exit = station 3
 CFD_DATA = {}
 for perc in HECC_CFD_SPEEDS:
     data = hecc_cfd_data(perc)
     CFD_DATA[perc * HECC_DESIGN_RPM] = {
         'massflows': data['MDOT'].to_numpy(),
         'TPR': data['PR_IMP'].to_numpy(),
-        'TTR': data['TR_IMP'].to_numpy() - 1,  # As (Tt - Tt0) / Tt0
+        'TTR': data['TR_IMP'].to_numpy(),  # Tt3 / Tt0
     }
 
 # Throat area: opening between adjacent main blades, (2 pi r / Nbl) cos(beta) - t,
@@ -456,8 +428,8 @@ ntw = ComponentNetwork(
     ],
 )
 
-# Station 30: outlet of the last diffuser step
-n30 = NodeVariables(2 * NUM_DIFF_STEPS + 1)
+# Station 3: outlet of the last diffuser step
+n3 = NodeVariables(2 * NUM_DIFF_STEPS + 1)
 
 ntw.system.add_equation(TotalTotalPressureRatio(), (0, 1))
 ntw.system.add_spanwise_constants(n0.kin.V_mer, n0.geo.HDistr)
@@ -468,36 +440,53 @@ ntw.build()
 
 
 def pressure_ratio(pt: OperatingPoint):
-    """Total-to-total, inlet to station 30"""
-    return pt[n30.tot.Pressure] / pt[n0.tot.Pressure]
+    """Total-to-total, inlet to station 3"""
+    return pt[n3.tot.Pressure] / pt[n0.tot.Pressure]
 
 
-def temperature_rise_ratio(pt: OperatingPoint):
-    """(Tt30 - Tt0) / Tt0. The node temperature only holds the Euler work: the
-    rakes also see the parasitic work, converted with the mean measured gamma
-    of the speedline"""
-    dht_ext = (
-        pt[n1.loss.Dht_disk] + pt[n1.loss.Dht_recirculation] + pt[n1.loss.Dht_leakage]
+def temperature_ratio(pt: OperatingPoint):
+    """Total-to-total, Tt3 / Tt0. The node total enthalpy only holds the Euler
+    work: the rakes also see the parasitic work, added to it at the total
+    pressure of station 3"""
+    dht_ext = float(
+        np.average(
+            pt[n1.loss.Dht_disk]
+            + pt[n1.loss.Dht_recirculation]
+            + pt[n1.loss.Dht_leakage]
+        )
     )
-    tt0 = pt[n0.tot.Temperature]
-    tt_out = pt[n30.tot.Temperature] + dht_ext / cp_at(pt.rpm)
-    return (tt_out - tt0) / tt0
+    post_state.update(
+        cp.HmassP_INPUTS,
+        float(np.average(pt[n3.tot.Enthalpy])) + dht_ext,
+        float(np.average(pt[n3.tot.Pressure])),
+    )
+    return post_state.T() / float(np.average(pt[n0.tot.Temperature]))
 
 
 def stop_at_choke(line: list[OperatingPoint], pt: OperatingPoint) -> bool:
-    """Past choke: pressure ratio more than MAX_PR_DROP below the speedline peak"""
-    if not line:
+    """Just before the choking drop: at the high mass flow end, the pressure
+    ratio falls CHOKE_SLOPE_FACTOR times faster than on average along the
+    speedline so far"""
+    if any(p.massflow > pt.massflow for p in line):
+        return False  # Not the high mass flow end
+    lower = sorted(line, key=lambda p: p.massflow)
+    if len(lower) < 2:
         return False
-    peak = max(float(np.average(pressure_ratio(p))) for p in line)
-    return peak - float(np.average(pressure_ratio(pt))) > MAX_PR_DROP
+
+    def pr(p):
+        return float(np.average(pressure_ratio(p)))
+
+    first, last = lower[0], lower[-1]
+    mean_slope = (pr(last) - pr(first)) / (last.massflow - first.massflow)
+    slope = (pr(pt) - pr(last)) / (pt.massflow - last.massflow)
+    return mean_slope < 0 and slope < CHOKE_SLOPE_FACTOR * mean_slope
 
 
 # +++ Paper figures: one viridis color per speed, internal then parasitic losses
 SPEED_COLORS = dict(
     zip(SPEEDS, plt.get_cmap('viridis')(np.linspace(0, 0.8, len(SPEEDS))))
 )
-ERROR_BAND = 0.02  # +- band around the computed values
-
+# Internal losses first, then the parasitic ones (see the loss breakdown)
 LOSS_LABELS = {
     n1.loss.Dht_skin: 'Skin friction',
     n1.loss.Dht_incidence: 'Incidence',
@@ -512,72 +501,108 @@ LOSS_LABELS = {
 
 
 def speed_label(rpm: float) -> str:
-    label = f'{rpm / HECC_DESIGN_RPM:.0%}'
-    return label.replace('%', r'\%') if USETEX else label
+    return f'{rpm / HECC_DESIGN_RPM:.0%}'
 
 
-def plot_map(pmap: PerformanceMap, func, key: str, ylabel: str):
-    """Model with its error band, experiment and CFD, one color per speed"""
-    fig, ax = plt.subplots(figsize=(10, 9))
-    for line in pmap:
-        color = SPEED_COLORS[line.rpm]
-        label = speed_label(line.rpm)
-        exp = EXP_DATA[line.rpm]
-        ax.plot(
-            exp['massflows'],
-            exp[key],
-            'o',
-            color=color,
-            label=f'{label} (exp.)',
-            markersize=8,
-            alpha=0.7,
-        )
-        if line.rpm in CFD_DATA:
-            cfd = CFD_DATA[line.rpm]
+def plot_maps(pmap: PerformanceMap):
+    """Pressure ratio and TTR side by side: model, experiment and CFD, one
+    color per speed, one legend below both"""
+    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 4.4))
+    for ax, func, key, ylabel in (
+        (axs[0], pressure_ratio, 'TPR', 'TPR [-]'),
+        (axs[1], temperature_ratio, 'TTR', 'TTR [-]'),
+    ):
+        for line in pmap:
+            color = SPEED_COLORS[line.rpm]
+            label = speed_label(line.rpm)
+            exp = EXP_DATA[line.rpm]
             ax.plot(
-                cfd['massflows'],
-                cfd[key],
-                '^',
+                exp['massflows'],
+                exp[key],
+                'o',
                 color=color,
-                markeredgecolor='k',
-                label=f'{label} (CFD)',
-                markersize=8,
+                label=f'{label} (exp.)',
+                markersize=3.5,
                 alpha=0.7,
             )
-        massflow, values = line.valid(line.evaluate(func))
-        ax.plot(
-            massflow,
-            values,
-            '-',
-            color=color,
-            label=f'{label} (comp.)',
-            linewidth=2.5,
-            alpha=0.7,
-        )
-        ax.fill_between(
-            massflow,
-            values * (1 - ERROR_BAND),
-            values * (1 + ERROR_BAND),
-            color=color,
-            alpha=0.2,
-        )
-    ax.set_xlabel(r'$\dot{m}$ [$\mathrm{kg/s}$]', fontsize=24)
-    ax.set_ylabel(ylabel, fontsize=24)
-    ax.legend(loc='lower right', fontsize=14, ncol=2)
-    ax.grid(True, alpha=0.3)
-    fig.tight_layout()
+            if line.rpm in CFD_DATA:
+                cfd = CFD_DATA[line.rpm]
+                ax.plot(
+                    cfd['massflows'],
+                    cfd[key],
+                    '^',
+                    color=color,
+                    markeredgecolor='k',
+                    markeredgewidth=0.5,
+                    label=f'{label} (CFD)',
+                    markersize=4,
+                    alpha=0.7,
+                )
+            massflow, values = line.valid(line.evaluate(func))
+            ax.plot(
+                massflow,
+                values,
+                '-',
+                color=color,
+                label=f'{label} (comp.)',
+                linewidth=1.3,
+                alpha=0.8,
+            )
+        ax.set_xlabel(r'$\dot{m}$ [kg/s]')
+        ax.set_ylabel(ylabel)
+        ax.grid(True, alpha=0.3, linestyle='--')
+    # One column per speed with experiment, CFD and model, a blank entry where
+    # there is no CFD
+    columns = {}
+    for handle, lab in zip(*axs[0].get_legend_handles_labels()):
+        columns.setdefault(lab.split()[0], {})[lab.split()[1]] = (handle, lab)
+    blank = (plt.Line2D([], [], linestyle='none'), '')
+    entries = [
+        col.get(tag, blank)
+        for col in columns.values()
+        for tag in ('(exp.)', '(CFD)', '(comp.)')
+    ]
+    fig.legend(
+        *zip(*entries),
+        loc='lower center',
+        ncol=len(columns),
+        frameon=False,
+        columnspacing=1.5,
+    )
+    fig.tight_layout(rect=(0, 0.14, 1, 1))
     return fig
 
 
 def plot_losses(line):
-    """Stacked losses along a speedline, in kJ/kg"""
-    fig, ax = plt.subplots(figsize=(9, 7))
-    plot_loss_breakdown(ax, line, LOSS_LABELS)
-    ax.set_xlabel(r'$\dot{m}$ [$\mathrm{kg/s}$]', fontsize=24)
-    ax.set_ylabel(r'$\Delta h_{\mathrm{t,loss}}$ [$\mathrm{kJ/kg}$]', fontsize=24)
-    ax.legend(loc='upper center', fontsize=14, framealpha=0.5)
-    ax.grid(True, alpha=0.3, linestyle='--')
-    ax.tick_params(axis='both', labelsize=22)
+    """Internal losses (outlet total pressure) and parasitic ones (work input)
+    in two stacks with a common y axis, in kJ/kg"""
+    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 3.3), sharey=True)
+    # Colors of the stack of all losses, split between the two
+    colors = plt.get_cmap('tab20')(np.linspace(0, 1, len(LOSS_LABELS)))
+    specs = list(LOSS_LABELS)
+    for ax, part, title in (
+        (axs[0], slice(0, 6), 'Internal losses'),
+        (axs[1], slice(6, None), 'External (parasitic) losses'),
+    ):
+        plot_loss_breakdown(
+            ax,
+            line,
+            {spec: LOSS_LABELS[spec] for spec in specs[part]},
+            colors=colors[part],
+        )
+        ax.set_xlabel(r'$\dot{m}$ [kg/s]')
+        ax.set_title(title)
+        ax.grid(True, alpha=0.3, linestyle='--')
+        ax.legend(
+            loc='upper center',
+            bbox_to_anchor=(0.5, -0.2),
+            ncol=3,
+            frameon=False,
+        )
+    # Common y axis, labelled on both sides
+    for ax in axs:
+        ax.set_ylabel(r'$\Delta h_{\mathrm{t}}$ [kJ/kg]')
+        ax.tick_params(labelleft=True)
     fig.tight_layout()
     return fig
 
@@ -672,14 +697,11 @@ if ENABLE_LOSSES:
 
 if RUN_SPEEDLINES:
     print('*** RUNNING SPEEDLINES ***')
-    # One speedline at a time, each with the gamma of its experimental data. The
-    # gas constants are fixed when the network is built, hence the rebuild. Each
-    # speedline restarts from the point of the previous one nearest to the start
+    # One speedline at a time, each restarting from the point of the previous
+    # one nearest to the start
     lines = {}
     guess = sol_loss_dict
     for rpm in sorted(SPEED_LINES, key=lambda r: abs(r - START_RPM)):
-        set_gas(rpm)
-        ntw.build()
         sub = compute_speedlines(
             ntw,
             impeller,
@@ -702,30 +724,21 @@ if RUN_SPEEDLINES:
     print(pmap.summary())
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    figures = {
-        'HECC_pratios': plot_map(
-            pmap, pressure_ratio, 'TPR', r'$\Pi_{\mathrm{tt}}$ [$\mathrm{-}$]'
-        ),
-        'HECC_temperature_ratios': plot_map(
-            pmap,
-            temperature_rise_ratio,
-            'TTR',
-            r'$\mathrm{TTR}$ [$\mathrm{-}$]',
-        ),
-    }
+    figures = {'HECC_maps': plot_maps(pmap)}
     # Loss breakdown along the design speedline
     design_line = pmap[SPEEDS[-1]]
     if design_line.num_converged:
         figures['loss_breakdown_hecc'] = plot_losses(design_line)
     for name, fig in figures.items():
-        fig.savefig(OUTPUT_DIR / f'{name}.pdf')
+        # Cropped to the drawing, the legends outside the axes included
+        fig.savefig(OUTPUT_DIR / f'{name}.pdf', bbox_inches='tight', pad_inches=0.02)
 
     # Results of the converged points, for the comparison with the experiment
     for line in pmap:
         columns = {
             'massflow': line.massflow,
             'TPR': line.evaluate(pressure_ratio),
-            'TTR': line.evaluate(temperature_rise_ratio),
+            'TTR': line.evaluate(temperature_ratio),
             'eta_tt': line.get(n1.ndim.EtaTT),
             **{lab: line.get(spec) for spec, lab in LOSS_LABELS.items()},
         }
