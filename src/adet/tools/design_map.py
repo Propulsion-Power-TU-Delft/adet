@@ -109,14 +109,20 @@ def sweep_design_map(
                             rtfn_ip, x0, kn, suppress_output=True
                         )
                     except RuntimeError:
-                        logger.info('IPOPT failure, default to closest solution')
-                        solution = x0
+                        # Stored as failed (NaN), not as a copy of the
+                        # neighbor; the cache skips it when warm starting
+                        logger.info('IPOPT failure, point marked as failed')
+                        solution = np.full(solutions.shape[1], np.nan)
 
             keys[curr_index, :] = curr_key
             solutions[curr_index, :] = np.array(solution).flatten()
 
             if not np.isnan(solution).any():
                 sol_dict = ntw.system.sol_to_dict(solution)
+                # sol_to_dict fills in the boundary conditions as set before
+                # the sweep: store the swept values of this point instead
+                sol_dict[x_spec] = np.atleast_1d(x_val)
+                sol_dict[y_spec] = np.atleast_1d(y_val)
                 if validity_check is not None and not validity_check(sol_dict):
                     sol_dict = None
                     logger.warning(f'Failed point at x={x_val:.2f}, y={y_val:.2f}')
