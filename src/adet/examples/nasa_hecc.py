@@ -1,25 +1,5 @@
 """Performance validation of NASA's High Efficiency centrifugal compressor
-impeller, baseline plastic inlet test (TD00, 12 mil exit clearance).
-
-Models and settings from the TurboSim validation case (TU Delft,
-`config_NASA_HECC_vaneless_BaselineMetalInlet`), except for the mixing, the
-parasitic losses and the leakage work loss (0.2 * W * cl / b2), dropped as it
-duplicates the tip clearance loss:
-- Slip: Backstrom (2006) as published, F0 = 5 (TurboSim: 3.2, with its solidity)
-- Losses: Galvas incidence (f_inc = 0.5) around a fixed optimal incidence,
-  Coppage blade loading (0.75), Jansen skin friction, Brasz tip clearance
-- Mixing: Johnston-Dean with a constant wake fraction, instead of TurboSim's
-  ramp of the wake fraction towards an imposed choke mass flow. The drop of
-  the speedlines comes from the Aungier choking loss instead
-- Throat area, constant over the map: geometric estimate, opening between
-  blades minus their thickness summed over spanwise strips (see THROAT_AREA)
-- Parasitic losses, off in TurboSim: Daily-Nece disk friction, Coppage
-  recirculation, Aungier leakage. No shock loss (subsonic inducer)
-- Losses taken off the total enthalpy at the inlet entropy, which fixes the
-  impeller outlet total pressure (TurboSim `compute_real_impeller_flow_quantities`)
-- Vaneless diffuser, only from the impeller exit (R 8.5 in, 0.600 in) to the
-  impeller exit rating station (30, R 9.108 in, 0.481 in), linear pinch: Stanitz
-  momentum equations, Cf = 0.015 (1.8e5 / Re)^0.2
+impeller, baseline plastic/metal inlet tests (TD00, 12 mil exit clearance).
 
 Compared with the total pressure and temperature ratios of the test at
 station 30, and with the CFD of Robles Vega et al. (2024) at the same station
@@ -40,11 +20,12 @@ from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 from adet.deviation import BackstromSlip, ZeroDeviation
 from adet.equations.base_equation import EquationConfig, LossApplier
-from adet.equations.control_volumes import ChokingArea, OptimalIncidence
+from adet.equations.control_volumes import ChokingArea
 from adet.equations.definitions import (
     EffectiveBladeNumber,
     IsentropicProperties,
 )
+from adet.equations.fundamental import HalfClearanceBlockage, ZeroBlockage
 from adet.equations.geometrical import (
     HydraulicQuantities,
     MinimalCamberLine,
@@ -58,7 +39,7 @@ from adet.losses.basic import IsentropicLink
 from adet.losses.compressors.centrifugal import (
     AungierChoking,
     BladeLoadingCoppage,
-    ClearanceBrasz,
+    ClearanceJansen,
     IncidenceGalvas,
     LeakageAungier,
     MixingJohnstonDean,
@@ -103,7 +84,7 @@ setup_mpl(
 
 ENABLE_LOSSES = True
 RUN_SPEEDLINES = True
-SPDL_PTS = 20  # Number of speedline points
+SPDL_PTS = 50  # Number of speedline points
 SHOW_PLOTS = True  # non-interactive testing
 
 # +++ Fluid settings
@@ -156,9 +137,9 @@ fluid_settings = FluidSettings(
 
 
 class LossPicker(LossApplier):
-    """TurboSim: the internal losses come off the total
-    enthalpy at the inlet entropy, which fixes the outlet total pressure. The
-    parasitic work adds to the work input, not to the entropy rise"""
+    """The internal losses come off the total enthalpy at the inlet entropy,
+    which fixes the outlet total pressure. The parasitic work adds to the work
+    input, not to the entropy rise"""
 
     config = EquationConfig(
         input_pair=cp.PSmass_INPUTS,
@@ -209,20 +190,19 @@ EQS_ISENTROPIC = {
 
 EQS_WITH_LOSSES = {
     # *** Slip
-    BackstromSlip(): (0, 1),  # DONE: Spl len, tuned to 3.2
-    HydraulicQuantities(): (0, 1),  # TODO: Source + Check
+    BackstromSlip(): (0, 1),  # DONE: Spl len
+    HydraulicQuantities(): (0, 1),  # DONE: Change number blades
     # *** Internal losses
-    IncidenceGalvas(): (0, 1),  # TODO:
+    IncidenceGalvas(): (0, 1),  # DONE: Add RMS
     BladeLoadingCoppage(): (0, 1),  # DONE: Diffusion factor
-    SkinFrictionJansen(): (0, 1),  # TODO: Rugosity
-    MixingJohnstonDean(): 1,  # TODO: Mixing volume
-    ClearanceBrasz(): (0, 1),  # TODO: Source
-    AungierChoking(): (0, 1),  # TODO: New terms
-    OptimalIncidence(): 0,  # TODO:
+    SkinFrictionJansen(): (0, 1),  # DONE: Rugosity + Wmean
+    MixingJohnstonDean(): 1,  # DONE: Mixing volume
+    ClearanceJansen(): (0, 1),  # DONE: Update and check model
+    AungierChoking(): (0, 1),  # DONE: Use rms beta
     # *** External losses
-    DiskFricDailyNece(): (0, 1),  # TODO:
+    DiskFricDailyNece(): 1,  # DONE: New clearance + all modes
     RecirculationGalvas(): (0, 1),  # DONE: Diffusion factor
-    LeakageAungier(): (0, 1),  # TODO:
+    LeakageAungier(): (0, 1),  # DONE: Check the gap flow
 }
 
 # *** Geometry
@@ -231,21 +211,22 @@ R_TIP = 0.1076833
 R_OUT = 0.2159
 H_OUT = 0.01524
 NUM_BLADES = 15
+TIP_CL_OUT = Quantity(0.3048, 'mm')  # Exit tip clearance, 12 mil
 METAL_ANGLE = np.radians([-33, -44, -56])  # Hub, mid, tip
+# Metal angle at the rms radius, the spanwise distribution being linear in radius
+METAL_ANGLE_RMS = np.interp(
+    np.sqrt((R_HUB**2 + R_TIP**2) / 2),
+    np.linspace(R_HUB, R_TIP, len(METAL_ANGLE)),
+    METAL_ANGLE,
+)
 METAL_ANGLE_OUT = np.radians(-30)
 T_TE = (0.000889 + 0.003175) / 2  # Mean trailing edge thickness
 BLD_THICK_IN = np.array([0.003048, 0.000762])  # Inlet thickness, hub and tip
-WAKE_FRAC = 0.3  # TurboSim's wake fraction away from choke
+WAKE_FRAC = 0.3  # Wake fraction of the mixing loss, constant
 
-# Outlet blockage of TurboSim: all the blades, (2 pi R2 - 30 t_te) b2, without
-# the 1 / cos(metal angle) of adet's BladeBlockage (main blades only)
-BLD_THICK_OUT = 2 * T_TE * np.cos(METAL_ANGLE_OUT)
-
-# Backstrom slip, as in the paper: F0 = 5, inlet radius ratio floored at 0.5,
-# splitters weighted by their length relative to the main blades (TurboSim: 0.75)
+# Slip coefficient
 SLIP_COEFF = 3.2
-SPLITTER_LEN_FRAC = 0.75
-
+SPLITTER_LEN_FRAC = 0.75  # Fraction of length occupied by splitters
 
 # *** Vaneless diffuser up to station 30: linear pinch from the impeller exit
 R_30 = Quantity(9.108, 'inch').to('m').magnitude
@@ -314,7 +295,7 @@ THROAT_AREA = (
     )
 )
 # WARN: Hardcode to match design spdl choking
-THROAT_AREA = 0.02056
+THROAT_AREA = 0.02
 
 PT_IN = Quantity(14.696, 'psi').to('Pa').magnitude
 TT_IN = Quantity(518.67, 'degR').to('K').magnitude
@@ -364,25 +345,31 @@ impeller = BladeRow(
         n0.geo.MetalAngle: METAL_ANGLE[1],
         n0.geo.MetalAngleHub: METAL_ANGLE[0],
         n0.geo.MetalAngleTip: METAL_ANGLE[-1],
+        n0.geo.MetalAngleRms: METAL_ANGLE_RMS,
+        n0.geo.BldThick: BLD_THICK_IN.mean(),
         n0.geo.ThroatArea: THROAT_AREA,
         # *** Node 1 ***
         n1.geo.MeridionalAngle: Quantity(90, 'deg'),
         n1.geo.Rmid: R_OUT,
         n1.geo.Height: H_OUT,
         n1.geo.MetalAngle: METAL_ANGLE_OUT,
-        n1.geo.BldThick: BLD_THICK_OUT,
-        n1.geo.MerChord: Quantity(0.133879895, 'm'),
+        n1.geo.BldThick: T_TE,
+        n1.geo.MerChord: Quantity(1.0, 'm'),  # TODO: Check
+        # Hub LE (x = -0.063 in) to hub TE (x = 5.257 in), main blade section01 of
+        # the NASA archive: As-Manufactured Impeller Coordinates (Hot, With Fillets)
+        n1.geo.AxialLength: Quantity(5.320, 'inch'),
         n1.geo.NumBlades: NUM_BLADES,
         n1.geo.NumSplitters: NUM_BLADES,
         n1.geo.SplitterLengthFrac: SPLITTER_LEN_FRAC,
         # > Loss coefficients contributors
-        n0.oth.IncCoeff: 1.0,  # Galvas, f_inc = 0.5 of W_lost^2
+        n0.oth.IncCoeff: 1.0,  # Galvas
         n0.geo.TipClearance: Quantity(0.235585, 'mm'),
-        n1.geo.TipClearance: Quantity(0.3048, 'mm'),
+        n1.geo.TipClearance: TIP_CL_OUT,
         n1.geo.AbsRoughness: Quantity(1.524 / 0.3535, 'micron'),
         n1.oth.SlipFactCoeff: SLIP_COEFF,
         # Parasitic losses
-        n1.geo.BackClearance: 0.001,
+        # Impeller backface clearance, from CAD
+        n1.geo.BackClearance: Quantity(3.74, 'mm'),
         n1.geo.MerLength: Quantity(8.234, 'inch'),  # Leakage gap length
         n1.oth.DiffusionCoeff: 0.7,
         # Constant wake fraction: equal ends of the ramp, whose position
@@ -400,6 +387,8 @@ impeller = BladeRow(
         IsentropicProperties(): (0, 1),
         # Choking area, against the throat area for the choking loss
         ChokingArea(): 0,
+        # Passage area of the exit flow, half the tip clearance included
+        HalfClearanceBlockage(): 1,
         **EQS_ISENTROPIC,
     },
 )
@@ -417,6 +406,10 @@ diffuser_steps = [
     )
     for i in range(NUM_DIFF_STEPS)
 ]
+# Same passage on both sides of the impeller exit, else mass is not conserved
+diffuser_steps[0].remove_equation(ZeroBlockage, 0)
+diffuser_steps[0].add_equation(HalfClearanceBlockage(), 0)
+diffuser_steps[0].set_boundary_cond(n0.geo.TipClearance, TIP_CL_OUT)
 
 ntw = ComponentNetwork(
     fluid_settings=fluid_settings,
@@ -589,7 +582,7 @@ if RUN_SPEEDLINES:
             guess=guess,
             start_massflow=START_MASSFLOW,
             start_rpm=rpm,
-            # Discard the spurious roots, TurboSim keeps 0.5 < eta_tt < 1
+            # Discard the spurious roots, keeping 0.5 <= eta_tt < 1
             accept=lambda pt: (
                 pressure_ratio(pt) <= 8
                 and 0.5 <= float(np.average(pt[n1.ndim.EtaTT])) < 1.0
