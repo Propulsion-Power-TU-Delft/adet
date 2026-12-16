@@ -35,12 +35,12 @@ HECC_VANELESS_FILE = FILE.parent / 'HECC_vaneless_BaselineMetalInlet.csv'
 
 def hecc_vaneless_data() -> dict[int, DataFrame]:
     """Return the speedlines of the HECC with the vaneless diffuser, baseline
-    metal inlet, as used in the TurboSim validation (TU Delft).
+    metal inlet.
 
     One table per speed in rpm, sorted by mass flow: `MDOT` [kg/s], `PRTT`
     total-to-total pressure ratio and `ETA` efficiency at the vaneless diffuser
-    outlet (R3 / R2 = 1.415). TurboSim compares `ETA` with its total-to-total
-    efficiency, its digitisation script labels it as polytropic.
+    outlet (R3 / R2 = 1.415). The digitisation script of the source labels `ETA`
+    as polytropic efficiency.
     """
     data = read_csv(HECC_VANELESS_FILE)
     return {
@@ -116,7 +116,7 @@ def eckardt_speedline_data(rotor: str, gamma: float = 1.4) -> dict[int, DataFram
 def eckardt_geometry(rotor: str) -> dict[str, Quantity]:
     """Return the geometry and design point of Eckardt impeller `rotor`.
 
-    Taken from the TurboSim validation input, except the meridional and camber
+    Read from `config_Eckardt<rotor>.txt`, except the meridional and camber
     lengths and the inlet meridional angle, which it does not define.
     """
     if rotor not in ('O', 'A'):
