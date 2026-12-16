@@ -7,7 +7,6 @@ from pathlib import Path
 import CoolProp as cp
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib import font_manager
 from pint import Quantity
 
 from adet.assemblers import CasadiSystem
@@ -60,7 +59,7 @@ from adet.tools.performance_map import (
     compute_speedlines,
     plot_loss_breakdown,
 )
-from adet.tools.plotting import setup_mpl
+from adet.tools.plotting import PAPER_TEXT_WIDTH, setup_paper_mpl
 from adet.variables import NodeVariables, ThermoVariables
 
 logger = logging.Logger(__name__)
@@ -70,25 +69,9 @@ n0 = NodeVariables(0)
 n1 = NodeVariables(1)
 
 
-# Paper figures at their printed size, in the fonts of the paper: TeX Gyre
-# Termes (Times) for the text, STIX (Times-like) for the math
-TEXT_WIDTH = 523.53 / 72.27  # Text width of the paper [in]
-TEX_GYRE = Path('/usr/share/texmf/fonts/opentype/public/tex-gyre')
-for _font in TEX_GYRE.glob('texgyretermes-*.otf'):
-    font_manager.fontManager.addfont(str(_font))
-setup_mpl(
-    {
-        'font.family': 'serif',
-        'font.serif': ['TeX Gyre Termes', 'Times New Roman', 'DejaVu Serif'],
-        'mathtext.fontset': 'stix',
-        'font.size': 10,
-        'axes.labelsize': 10,
-        'axes.titlesize': 10,
-        'xtick.labelsize': 9,
-        'ytick.labelsize': 9,
-        'legend.fontsize': 9,
-    }
-)
+# Paper figures at their printed size, in the fonts of the paper
+TEXT_WIDTH = PAPER_TEXT_WIDTH
+setup_paper_mpl()
 
 ENABLE_LOSSES = True
 RUN_SPEEDLINES = True
@@ -294,7 +277,7 @@ THROAT_AREA = (
     )
 )
 # WARN: Hardcode to match design spdl choking
-THROAT_AREA *= 1.03
+THROAT_AREA *= 1.02
 
 # Standard day, Read-Me Section 5.2
 PT_IN = Quantity(14.696, 'psi').to('Pa').magnitude
@@ -507,7 +490,7 @@ def speed_label(rpm: float) -> str:
 def plot_maps(pmap: PerformanceMap):
     """Pressure ratio and TTR side by side: model, experiment and CFD, one
     color per speed, one legend below both"""
-    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 4.4))
+    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 3.4))
     for ax, func, key, ylabel in (
         (axs[0], pressure_ratio, 'TPR', 'TPR [-]'),
         (axs[1], temperature_ratio, 'TTR', 'TTR [-]'),
@@ -544,7 +527,7 @@ def plot_maps(pmap: PerformanceMap):
                 values,
                 '-',
                 color=color,
-                label=f'{label} (comp.)',
+                label=f'{label} (ADeT)',
                 linewidth=1.3,
                 alpha=0.8,
             )
@@ -560,7 +543,7 @@ def plot_maps(pmap: PerformanceMap):
     entries = [
         col.get(tag, blank)
         for col in columns.values()
-        for tag in ('(exp.)', '(CFD)', '(comp.)')
+        for tag in ('(exp.)', '(CFD)', '(ADeT)')
     ]
     fig.legend(
         *zip(*entries),
@@ -569,7 +552,7 @@ def plot_maps(pmap: PerformanceMap):
         frameon=False,
         columnspacing=1.5,
     )
-    fig.tight_layout(rect=(0, 0.14, 1, 1))
+    fig.tight_layout(rect=(0, 0.185, 1, 1))
     return fig
 
 
