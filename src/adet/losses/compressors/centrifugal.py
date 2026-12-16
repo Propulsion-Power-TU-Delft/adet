@@ -21,6 +21,11 @@ from adet.equations.utils import (
     safe_sign,
 )
 from adet.losses.base_loss import LossModel
+from adet.losses.shared import (
+    blended_friction_factor,
+    colebrook_rough_residual,
+    colebrook_smooth_residual,
+)
 from adet.variables import NodeVariables, ThermoVariables
 
 n0 = NodeVariables(0)
@@ -395,10 +400,21 @@ class LeakageLostWork(LossModel):
         return dht_lost1 - dht_leakage_lost
 
 
+def _jansen_mean_velocity(v_tip0, v1, w_tip0, w_hub0, w1):
+    """Mean velocity of the Jansen (1967) skin friction loss, as given by
+    Oh et al. (1997), Table 6"""
+    return (v_tip0 + v1 + w_tip0 + 2 * w_hub0 + 3 * w1) / 8
+
+
 class SkinFrictionJansen(LossModel):
+    """
+    Jansen (1967) skin friction loss, with the friction factor of the Aungier
+    model. Reynolds number of the mean velocity and hydraulic diameter, with the
+    fluid properties of the impeller exit.
+    """
+
     def residual(
         self,
-        cum_mf0: n0.oth.TotMassFlow.Hint,
         hyd_len1: n1.geo.HydLen.Hint,
         hyd_diam1: n1.geo.HydDiam.Hint,
         v0: n0.kin.V_mag.Hint,
@@ -406,32 +422,26 @@ class SkinFrictionJansen(LossModel):
         w1: n1.kin.W_mag.Hint,
         w_tip0: n0.kin.W_tip.Hint,
         w_hub0: n0.kin.W_hub.Hint,
-        visc0: n0.stc.Viscosity.Hint,
+        rho1: n1.stc.Density.Hint,
         visc1: n1.stc.Viscosity.Hint,
         abs_rough1: n1.geo.AbsRoughness.Hint,
         cf_smooth1: n1.oth.Cf_smooth.Hint,
         cf_rough1: n1.oth.Cf_rough.Hint,
         dht_skin1: n1.loss.Dht_skin.Hint,
     ):
-        w_mean = (v0[-1] + v1 + w_tip0 + 2 * w_hub0 + 3 * w1) / 8
-        mu_mean = (visc0 + visc1) / 2
+        w_mean = safe_mean(_jansen_mean_velocity(v0[-1], v1, w_tip0, w_hub0, w1))
+        Re = safe_mean(rho1) * w_mean * hyd_diam1 / safe_mean(visc1)
+        rel_rough = abs_rough1 / hyd_diam1
+        cf = blended_friction_factor(Re, rel_rough, cf_smooth1, cf_rough1)
 
-        Re = cum_mf0 / (mu_mean * hyd_diam1)
-        Re_e = (Re - 2000) * abs_rough1 / hyd_diam1
-
-        r1 = 4 * cf_smooth1 - (
-            (1 / np.log10((2.51 / (Re * np.sqrt(4 * cf_smooth1))) ** -2)) ** 2
-        )
-        r2 = (
-            4 * cf_rough1 - (1 / np.log10((abs_rough1 / (3.71 * hyd_diam1)) ** -2)) ** 2
-        )
-
-        Cf = cf_smooth1 + (cf_rough1 - cf_smooth1) * (1 - (60 / Re_e))
-        r3 = dht_skin1 - 2 * safe_abs(Cf) * (hyd_len1 / hyd_diam1) * (w_mean**2)
+        r1 = colebrook_smooth_residual(cf_smooth1, Re)
+        r2 = colebrook_rough_residual(cf_rough1, rel_rough)
+        r3 = dht_skin1 - 2 * cf * (hyd_len1 / hyd_diam1) * w_mean**2
 
         return r1, r2, r3
 
 
+# - - - - - - - - - - - - - - - - - - - -
 # *** Aungier Loss Set
 # R. H. Aungier (1995), Mean Streamline Aerodynamic Performance Analysis of
 # Centrifugal Compressors, J. Turbomach. 117. Equation numbers refer to it.
@@ -525,7 +535,11 @@ class AungierChoking(LossModel):
 
 
 class SkinFrictionAungier(LossModel):
-    """Eq. (22), pipe friction factor (Fanning) with transition and roughness"""
+    """
+    Eq. (22), pipe friction factor (Fanning) with transition and roughness.
+    The flow length is the hydraulic length of Jansen (`HydraulicQuantities`),
+    in place of the mean camberline length of the paper.
+    """
 
     def residual(
         self,
@@ -541,7 +555,7 @@ class SkinFrictionAungier(LossModel):
         metal_ang1: n1.geo.MetalAngle.Hint,
         n_bl1: n1.geo.NumBlades.Hint,
         n_split1: n1.geo.NumSplitters.Hint,
-        camb_len1: n1.geo.CamberLength.Hint,
+        hyd_len1: n1.geo.HydLen.Hint,
         abs_rough1: n1.geo.AbsRoughness.Hint,
         cf_smooth1: n1.oth.Cf_smooth.Hint,
         cf_rough1: n1.oth.Cf_rough.Hint,
@@ -567,21 +581,12 @@ class SkinFrictionAungier(LossModel):
         hyd_diam = (diam_th + diam_out) / 2
 
         Re = safe_mean(rho1) * w_sq**0.5 * hyd_diam / safe_mean(visc1)
-        rough = abs_rough1 / hyd_diam
-        Re_turb = safe_max(Re, 4000.0)
+        rel_rough = abs_rough1 / hyd_diam
+        cf = blended_friction_factor(Re, rel_rough, cf_smooth1, cf_rough1)
 
-        r1 = 1 / (4 * cf_smooth1) ** 0.5 + 2 * np.log10(
-            2.51 / (Re_turb * (4 * cf_smooth1) ** 0.5)
-        )
-        r2 = 1 / (4 * cf_rough1) ** 0.5 + 2 * np.log10(rough / 3.71)
-
-        Re_e = safe_max((Re - 2000) * rough, 60.0)
-        cf_turb = cf_smooth1 + safe_max(0.0, cf_rough1 - cf_smooth1) * (1 - 60 / Re_e)
-
-        blend = safe_max(0.0, safe_min(Re / 2000 - 1, 1.0))
-        cf = (1 - blend) * 16 / safe_min(Re, 2000.0) + blend * cf_turb
-
-        r3 = dht_skin1 - 2 * cf * w_sq * camb_len1 / hyd_diam
+        r1 = colebrook_smooth_residual(cf_smooth1, Re)
+        r2 = colebrook_rough_residual(cf_rough1, rel_rough)
+        r3 = dht_skin1 - 2 * cf * w_sq * hyd_len1 / hyd_diam
 
         return r1, r2, r3
 

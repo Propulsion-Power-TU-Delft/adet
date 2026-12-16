@@ -13,6 +13,11 @@ from adet.equations.utils import (
     safe_max,
 )
 from adet.losses.base_loss import LossModel
+from adet.losses.shared import (
+    blended_friction_factor,
+    colebrook_rough_residual,
+    colebrook_smooth_residual,
+)
 from adet.variables import NodeVariables, ThermoVariables
 
 n0 = NodeVariables(0)
@@ -227,16 +232,11 @@ class ExitConeLoss(EquationBase):
         cf_rough1: n1.oth.Cf_rough.Hint,
     ):
         Re = cum_mf0 / (visc0 * hyd_diam1)
-        Re_e = (Re - 2000) * abs_rough1 / hyd_diam1
+        rel_rough = abs_rough1 / hyd_diam1
+        cf = blended_friction_factor(Re, rel_rough, cf_smooth1, cf_rough1)
 
-        r1 = 4 * cf_smooth1 - (
-            (1 / np.log10((2.51 / (Re * np.sqrt(4 * cf_smooth1))) ** -2)) ** 2
-        )
-        r2 = (
-            4 * cf_rough1 - (1 / np.log10((abs_rough1 / (3.71 * hyd_diam1)) ** -2)) ** 2
-        )
-
-        Cf = cf_smooth1 + (cf_rough1 - cf_smooth1) * (1 - (60 / Re_e))
-        r3 = pt1 - (pt0 - rho0 * v0**2 / 2 * 4 * Cf * hyd_len1 / hyd_diam1)
+        r1 = colebrook_smooth_residual(cf_smooth1, Re)
+        r2 = colebrook_rough_residual(cf_rough1, rel_rough)
+        r3 = pt1 - (pt0 - rho0 * v0**2 / 2 * 4 * cf * hyd_len1 / hyd_diam1)
 
         return r1, r2, r3

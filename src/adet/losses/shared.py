@@ -6,6 +6,8 @@ from adet.equations.base_equation import (
 )
 from adet.equations.utils import (
     safe_if_else,
+    safe_max,
+    safe_min,
 )
 from adet.losses.base_loss import LossModel
 from adet.variables import NodeVariables, ThermoVariables
@@ -13,6 +15,38 @@ from adet.variables import NodeVariables, ThermoVariables
 n0 = NodeVariables(0)
 n1 = NodeVariables(1)
 thrm = ThermoVariables()
+
+
+# *** Wall friction of a pipe, Fanning friction factor cf.
+# The smooth and rough wall coefficients are unknowns of the system: each has its
+# own residual, and `blended_friction_factor` combines them.
+
+
+def colebrook_smooth_residual(cf_smooth, Re):
+    """Colebrook hydraulically smooth wall, evaluated no lower than Re = 4000"""
+    Re_turb = safe_max(Re, 4000.0)
+    root = (4 * cf_smooth) ** 0.5
+
+    return 1 / root + 2 * np.log10(2.51 / (Re_turb * root))
+
+
+def colebrook_rough_residual(cf_rough, rel_rough):
+    """Colebrook fully rough wall, rel_rough is roughness / hydraulic diameter"""
+    return 1 / (4 * cf_rough) ** 0.5 + 2 * np.log10(rel_rough / 3.71)
+
+
+def blended_friction_factor(Re, rel_rough, cf_smooth, cf_rough):
+    """
+    Friction factor from laminar to turbulent flow, as used by Aungier (1995):
+    laminar below Re = 2000, linear transition up to Re = 4000, then turbulent,
+    with roughness acting above a roughness Reynolds number of 60.
+    """
+    Re_e = safe_max((Re - 2000) * rel_rough, 60.0)
+    cf_turb = cf_smooth + safe_max(0.0, cf_rough - cf_smooth) * (1 - 60 / Re_e)
+
+    blend = safe_max(0.0, safe_min(Re / 2000 - 1, 1.0))
+
+    return (1 - blend) * 16 / safe_min(Re, 2000.0) + blend * cf_turb
 
 
 class AbruptExpansion(LossModel):

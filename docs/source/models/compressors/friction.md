@@ -17,18 +17,31 @@ Skin friction on passage and diffuser walls, disk-face windage, and interspace f
 
 *Machine type:* Radial
 
-*Citation:* Jansen (1967) (model name; to be verified).
+*Citation:* Jansen (1967), as given by Oh et al. (1997), Table 6.
 
-Enthalpy loss from wall friction in the impeller passage, using the Colebrook smooth and rough blend.
+Enthalpy loss from wall friction in the impeller passage.
 
 $$
 \begin{aligned}
-Re &= \frac{\dot m}{\bar\mu\,D_h}, \qquad \bar w = \frac{V_0+V_1+W_{tip,0}+2W_{hub,0}+3W_1}{8} \\
-\Delta h_{fr} &= 2\,|C_f|\,\frac{L_h}{D_h}\,\bar w^2
+Re &= \frac{\rho_1\,\bar w\,D_h}{\mu_1}, \qquad \bar w = \frac{V_{tip,0}+V_1+W_{tip,0}+2W_{hub,0}+3W_1}{8} \\
+\Delta h_{fr} &= 2\,C_f\,\frac{L_h}{D_h}\,\bar w^2
 \end{aligned}
 $$
 
-with $C_f$ blended between smooth and rough Colebrook values as in `ExitConeLoss`.
+with the [friction factor](#friction-factor) below.
+
+## Friction factor
+
+Shared by the skin friction models and the exit cone, from the Colebrook smooth
+and fully rough walls, as used by Aungier (1995).
+
+$$
+\begin{aligned}
+\frac{1}{\sqrt{4C_{f,s}}} &= -2\log_{10}\frac{2.51}{\max(Re,4000)\sqrt{4C_{f,s}}}, \qquad \frac{1}{\sqrt{4C_{f,r}}} = -2\log_{10}\frac{\varepsilon}{3.71\,D_h} \\
+C_{f,t} &= C_{f,s}+\max(0,\,C_{f,r}-C_{f,s})\left(1-\frac{60}{Re_e}\right), \qquad Re_e = \max\left(\frac{(Re-2000)\,\varepsilon}{D_h},\,60\right) \\
+C_f &= (1-\lambda)\,\frac{16}{\min(Re,2000)}+\lambda\,C_{f,t}, \qquad \lambda = \min\left(\max\left(\frac{Re}{2000}-1,\,0\right),1\right)
+\end{aligned}
+$$
 
 ## Amirante vaneless diffuser momentum
 
@@ -108,8 +121,9 @@ Total pressure loss from wall friction in the conical diffuser downstream of the
 
 $$
 \begin{aligned}
-\frac{1}{\sqrt{4C_{f,s}}} &= -2\log_{10}\frac{2.51}{Re\sqrt{4C_{f,s}}}, \qquad \frac{1}{\sqrt{4C_{f,r}}} = -2\log_{10}\frac{\varepsilon}{3.71\,D_h} \\
-C_f &= C_{f,s}+\left(C_{f,r}-C_{f,s}\right)\left(1-\frac{60}{Re_e}\right), \qquad Re_e = \frac{(Re-2000)\,\varepsilon}{D_h} \\
+Re &= \frac{\dot m}{\mu_0\,D_h} \\
 p_{t,1} &= p_{t,0} - \frac{2\rho_0 V_0^2\,C_f\,L}{D_h}
 \end{aligned}
 $$
+
+with the [friction factor](#friction-factor) above.
