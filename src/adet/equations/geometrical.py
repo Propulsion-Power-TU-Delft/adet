@@ -302,6 +302,18 @@ class CamberFunction(EquationBase):
 
 
 class ModifiedZweifel(EquationBase):
+    def __init__(self, min_solidity: float = 0.0, **kwargs):
+        """
+        Parameters
+        ----------
+        min_solidity: float
+            Lower limit of the axial solidity (axial length by pitch), active
+            where the Zweifel criterion gives fewer blades, e.g. lightly
+            turning rows; 0 means no limit
+        """
+        super().__init__(**kwargs)
+        self._min_solidity = min_solidity
+
     def residual(
         self,
         wt0: n0.kin.W_tan.Hint,
@@ -323,6 +335,8 @@ class ModifiedZweifel(EquationBase):
             0.01 * wt0,
         )
         solidity_ax = (rho0 * wm0 + rho1 * wm1) * delta_Vt / (2 * Zw * (p_rlt0 - p1))
+        if self._min_solidity > 0:
+            solidity_ax = safe_max(solidity_ax, self._min_solidity)
 
         optimal_pitch = mer_chord1[midspan] / solidity_ax[midspan]
         num_blades_opt = (2 * np.pi * rr_mid1) / optimal_pitch
