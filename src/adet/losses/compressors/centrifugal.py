@@ -99,6 +99,13 @@ class BladeLoadingCoppage(LossModel):
 
 
 class ClearanceJansen(LossModel):
+    """
+    Jansen (1967) tip clearance loss, as given by Brasz (1988), ASME 88-GT-190,
+    Eq. (9). The clearance and the blade height are those of the impeller exit.
+    Brasz's half clearance correction of the exit passage area is not part of the
+    loss, see `HalfClearanceBlockage`.
+    """
+
     def residual(
         self,
         vm0: n0.kin.V_mer.Hint,
@@ -108,54 +115,20 @@ class ClearanceJansen(LossModel):
         rtip0: n0.geo.Rtip.Hint,
         rr1: n1.geo.RDistr.Hint,
         n_bl_eff1: n1.geo.NumBladesEff.Hint,
-        cl0: n0.geo.TipClearance.Hint,
         cl1: n1.geo.TipClearance.Hint,
         rho0: n0.stc.Density.Hint,
         rho1: n1.stc.Density.Hint,
         dht_cl1: n1.loss.Dht_clearance.Hint,
     ):
-        clearance = (cl0 + cl1) / 2
         K = safe_abs((rtip0**2 - rhub0**2) / ((rr1 - rtip0) * (1 + rho1 / rho0)))
         abs_vt1 = safe_abs(vt1)
 
         return dht_cl1 - (
             0.6
-            * clearance
+            * cl1
             / hgt1
             * abs_vt1
             * ((4 * np.pi / (hgt1 * n_bl_eff1)) * K * abs_vt1 * vm0) ** 0.5
-        )
-
-
-class ClearanceBrasz(LossModel):
-    def residual(
-        self,
-        rr1: n1.geo.RDistr.Hint,
-        rhub0: n0.geo.Rhub.Hint,
-        rtip0: n0.geo.Rtip.Hint,
-        hgt1: n1.geo.Height.Hint,
-        cl0: n0.geo.TipClearance.Hint,
-        cl1: n1.geo.TipClearance.Hint,
-        n_bl_eff1: n1.geo.NumBladesEff.Hint,
-        vt1: n1.kin.V_tan.Hint,
-        vm0: n0.kin.V_mer.Hint,
-        rho0: n0.stc.Density.Hint,
-        rho1: n1.stc.Density.Hint,
-        dht_cl1: n1.loss.Dht_clearance.Hint,
-    ):
-        clearance = (cl0 + cl1) / 2
-
-        K = (rtip0**2 - rhub0**2) / ((rr1 - rtip0) * (1 + rho1 / rho0))
-        abs_vt1 = safe_abs(vt1)
-
-        return dht_cl1 - (
-            0.6
-            * clearance
-            * abs_vt1
-            / (hgt1 + clearance / 2)
-            * np.sqrt(
-                4 * np.pi * abs_vt1 * vm0 * K / ((hgt1 + clearance / 2) * n_bl_eff1)
-            )
         )
 
 

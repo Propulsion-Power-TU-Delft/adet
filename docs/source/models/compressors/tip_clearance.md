@@ -5,7 +5,6 @@ Flow passing over the blade tip or through the clearance gap, which does no work
 | Model | Machine type |
 |---|---|
 | [Tip clearance (Jansen)](#tip-clearance-jansen) | Radial |
-| [Tip clearance (Brasz)](#tip-clearance-brasz) | Radial |
 | [Leakage (Aungier)](#leakage-aungier) | Radial |
 | [Leakage lost work](#leakage-lost-work) | Radial |
 
@@ -15,30 +14,18 @@ Flow passing over the blade tip or through the clearance gap, which does no work
 
 *Machine type:* Radial
 
-*Citation:* Jansen (1967) (model name; to be verified).
+*Citation:* Jansen (1967), as given by Brasz (1988), ASME 88-GT-190, Eq. (9).
 
-Enthalpy loss from tip-clearance leakage flow.
+Enthalpy loss from tip-clearance leakage flow, with the clearance $c_1$ and blade height $b_1$ of the impeller exit.
 
 $$
 \begin{aligned}
 K &= \frac{\left|r_{tip,0}^2-r_{hub,0}^2\right|}{(r_1-r_{tip,0})\left(1+\rho_1/\rho_0\right)} \\
-\Delta h_{cl} &= 0.6\,\frac{\bar c}{b_1}\,|V_{t,1}|\sqrt{\frac{4\pi}{b_1 Z}\,K\,|V_{t,1}|\,V_{m,0}}
+\Delta h_{cl} &= 0.6\,\frac{c_1}{b_1}\,|V_{t,1}|\sqrt{\frac{4\pi}{b_1 Z}\,K\,|V_{t,1}|\,V_{m,0}}
 \end{aligned}
 $$
 
-## Tip clearance (Brasz)
-
-*Class:* {py:class}`adet.losses.compressors.centrifugal.ClearanceBrasz`
-
-*Machine type:* Radial
-
-*Citation:* Brasz (model name; full reference to be verified).
-
-Alternative tip-clearance enthalpy loss, with the clearance added to the blade height.
-
-$$
-\Delta h_{cl} = 0.6\,\frac{\bar c\,|V_{t,1}|}{b_1+\bar c/2}\sqrt{\frac{4\pi\,|V_{t,1}|\,V_{m,0}\,K}{(b_1+\bar c/2)\,Z}}
-$$
+Brasz also widens the impeller exit passage to $b_1 + c_1/2$ when computing the exit flow, which changes the work input. This is not part of the loss: add {py:class}`adet.equations.fundamental.HalfClearanceBlockage` at the impeller outlet.
 
 ## Leakage (Aungier)
 

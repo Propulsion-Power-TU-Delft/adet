@@ -103,6 +103,22 @@ class ZeroBlockage(MeridAreaBlockage):
         return a_eff0 - a0
 
 
+class HalfClearanceBlockage(MeridAreaBlockage):
+    """
+    Open impeller exit: the gas passage is the blade height plus half the tip
+    clearance, Brasz (1988), ASME 88-GT-190
+    """
+
+    def residual(
+        self,
+        a0: n0.geo.Area.Hint,
+        hgt0: n0.geo.Height.Hint,
+        cl0: n0.geo.TipClearance.Hint,
+        a_eff0: n0.geo.EffArea.Hint,
+    ):
+        return a_eff0 - a0 * (1 + cl0 / (2 * hgt0))
+
+
 class FreeBlockage(MeridAreaBlockage):
     """
     Decouple the geometric and effective area, useful
