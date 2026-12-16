@@ -562,7 +562,7 @@ def _nearest(design_map, targets):
 
 def plot_efficiency_map(design_map):
     """Total-total efficiency map, optimal design and CFD reference marked."""
-    fig, ax = plt.subplots(figsize=(HALF_WIDTH, HALF_WIDTH * 0.8))
+    fig, ax = plt.subplots(figsize=(HALF_WIDTH, HALF_WIDTH * 0.85))
     _contour_map(
         design_map,
         n3.ndim.EtaTT,
@@ -658,12 +658,11 @@ def plot_stage_geometry(sol_dict, ax_mer, ax_cam):
 
         offset += chord * 1.07
 
-    for ax, ylabel in ((ax_mer, r'$\tilde{r}$'), (ax_cam, r'$\theta$')):
+    for ax, ylabel in ((ax_mer, r'$\tilde{r}$'), (ax_cam, r'$\tilde{r}\theta$')):
         ax.set_aspect('equal')
         ax.set_xlabel(r'$\tilde{z}$')
         ax.set_ylabel(ylabel)
         ax.grid(True, alpha=0.3, linestyle='--')
-    ax_cam.set_ylim(-0.05, 0.3)
 
 
 def plot_geometries(design_map, targets):
@@ -671,7 +670,7 @@ def plot_geometries(design_map, targets):
     phi_vals = design_map['phi_vals']
     k_is_vals = design_map['psi_vals']
 
-    fig = plt.figure(figsize=(HALF_WIDTH, HALF_WIDTH * 0.95))
+    fig = plt.figure(figsize=(HALF_WIDTH, HALF_WIDTH * 0.83))
     gs = GridSpec(2, len(targets) + 1, figure=fig, height_ratios=[1, 1.5])
 
     ax_mer0 = ax_cam0 = None
@@ -711,6 +710,22 @@ def plot_geometries(design_map, targets):
                 ax.set_ylabel('')
                 ax.tick_params(labelleft=False)
 
+    # Same axial range in every column, so that with equal aspect all the
+    # panels of a row have the same size
+    mer_axes = fig.axes[::2]  # Meridional and camber axes alternate
+    x_max = max(ax.get_xlim()[1] for ax in mer_axes)
+    for ax in mer_axes:
+        ax.set_xlim(-0.01, x_max)
+    # Camber lines up to 5% above the highest stator one, in every column
+    cam_axes = fig.axes[1::2]
+    y_max = max(
+        np.max(line.get_ydata())
+        for ax in cam_axes
+        for line in ax.get_lines()
+        if line.get_color() == 'steelblue'
+    )
+    for ax in cam_axes:
+        ax.set_ylim(-0.05, 1.05 * y_max)
     fig.tight_layout(w_pad=0.3)
     return fig
 

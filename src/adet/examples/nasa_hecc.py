@@ -490,7 +490,7 @@ def speed_label(rpm: float) -> str:
 def plot_maps(pmap: PerformanceMap):
     """Pressure ratio and TTR side by side: model, experiment and CFD, one
     color per speed, one legend below both"""
-    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 3.4))
+    fig, axs = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 3.6))
     for ax, func, key, ylabel in (
         (axs[0], pressure_ratio, 'TPR', 'TPR [-]'),
         (axs[1], temperature_ratio, 'TTR', 'TTR [-]'),
@@ -552,7 +552,7 @@ def plot_maps(pmap: PerformanceMap):
         frameon=False,
         columnspacing=1.5,
     )
-    fig.tight_layout(rect=(0, 0.185, 1, 1))
+    fig.tight_layout(rect=(0, 0.175, 1, 1))
     return fig
 
 
@@ -572,6 +572,9 @@ def plot_losses(line):
             line,
             {spec: LOSS_LABELS[spec] for spec in specs[part]},
             colors=colors[part],
+            # Thin white gaps between the contributions
+            edgecolor='white',
+            linewidth=0.5,
         )
         ax.set_xlabel(r'$\dot{m}$ [kg/s]')
         ax.set_title(title)
