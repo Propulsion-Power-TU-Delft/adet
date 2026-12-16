@@ -816,9 +816,6 @@ class ClearanceAungier(_ClearanceGapAungier):
         return dht_cl1 - mf_cl * dp / (mf0 * rho)
 
 
-# * Parasitic work: adds to the work input, not to the entropy rise
-
-
 class LeakageAungier(_ClearanceGapAungier):
     """Open impeller leakage work, second term of Eq. (10)"""
 
@@ -856,35 +853,6 @@ class LeakageAungier(_ClearanceGapAungier):
         return dht_leak1 - mf_cl * u_cl * safe_mean(u1) / (2 * mf0)
 
 
-class DiskFrictionAungier(LossModel):
-    """
-    Open impeller disk friction, Eqs. (10) and (38). Daily and Nece torque
-    coefficient without seal leakage, i.e. K = K_0 in Eq. (37).
-    """
-
-    def residual(
-        self,
-        mf0: n0.oth.TotMassFlow.Hint,
-        rho1: n1.stc.Density.Hint,
-        visc1: n1.stc.Viscosity.Hint,
-        u1: n1.kin.BladeSpeed.Hint,
-        rr1: n1.geo.RDistr.Hint,
-        back_cl1: n1.geo.BackClearance.Hint,
-        dht_disk1: n1.loss.Dht_disk.Hint,
-    ):
-        rho, u, r = safe_mean(rho1), safe_mean(u1), safe_mean(rr1)
-        Re = rho * u * r / safe_mean(visc1)
-        gap = back_cl1 / r
-
-        # The four Daily and Nece regimes, the largest one applies
-        cm = safe_max(
-            safe_max(2 * np.pi / (gap * Re), 3.7 * gap**0.1 / Re**0.5),
-            safe_max(0.08 / (gap ** (1 / 6) * Re**0.25), 0.102 * gap**0.1 / Re**0.2),
-        )
-
-        return dht_disk1 - 0.8 * cm * rho * u**3 * r**2 / (2 * mf0)
-
-
 class RecirculationAungier(LossModel):
     """Recirculation work, Eqs. (11)-(13), active for D_eq > 2"""
 
@@ -917,3 +885,6 @@ class RecirculationAungier(LossModel):
         work_coeff = safe_max(0.0, d_eq / 2 - 1) * safe_max(0.0, swirl)
 
         return dht_recirc1 - work_coeff * u**2
+
+
+# - - - - - - - - - - - - - - - - - - - -

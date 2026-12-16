@@ -5,8 +5,8 @@ from adet.equations.base_equation import (
     EquationConfig,
 )
 from adet.equations.utils import (
-    safe_if_else,
     safe_max,
+    safe_mean,
     safe_min,
 )
 from adet.losses.base_loss import LossModel
@@ -87,26 +87,50 @@ class AbruptExpansion(LossModel):
         return oth_delta_smass_mixing0 - (stc_smass0 - smass1)
 
 
+def _daily_nece_torque_coeff(Re, gap):
+    """
+    Torque coefficient of a smooth enclosed disk, both faces, from the disk
+    Reynolds number and the gap ratio s / a. Of the four flow regimes, the one
+    with the largest coefficient applies.
+    """
+    # Merged boundary layers (I, III) and separate ones (II, IV)
+    laminar_merged = 2 * np.pi / (gap * Re)
+    laminar_separate = 3.7 * gap**0.1 / Re**0.5
+    turbulent_merged = 0.08 / (gap ** (1 / 6) * Re**0.25)
+    # Misprinted as 0.0102 in Eq. (47) of the paper
+    turbulent_separate = 0.102 * gap**0.1 / Re**0.2
+
+    laminar = safe_max(laminar_merged, laminar_separate)
+    turbulent = safe_max(turbulent_merged, turbulent_separate)
+
+    return safe_max(laminar, turbulent)
+
+
 class DiskFricDailyNece(LossModel):
+    """
+    Disk friction on the back face of an open impeller, smooth disk and casing.
+
+    Daily and Nece (1960), ASME J. Basic Eng. 82, 217-230, Eqs. (2) and
+    (45)-(47). Their torque coefficient refers to both faces of the disk, hence
+    one face takes half of it. No seal leakage nor roughness.
+    """
+
     def residual(
         self,
-        rho0: n0.stc.Density.Hint,
-        rho1: n1.stc.Density.Hint,
-        u1: n1.kin.BladeSpeed.Hint,
-        rr1: n1.geo.RDistr.Hint,
-        hgt1: n1.geo.Height.Hint,
-        visc1: n1.stc.Viscosity.Hint,
-        cum_mf0: n0.oth.TotMassFlow.Hint,
-        dht_disk1: n1.loss.Dht_disk.Hint,
-        back_cl1: n1.geo.BackClearance.Hint,
+        mf: n0.oth.TotMassFlow.Hint,
+        rho: n0.stc.Density.Hint,
+        visc: n0.stc.Viscosity.Hint,
+        u: n0.kin.BladeSpeed.Hint,
+        rr: n0.geo.RDistr.Hint,
+        back_cl: n0.geo.BackClearance.Hint,
+        dht_disk: n0.loss.Dht_disk.Hint,
     ):
-        rho_mean = (rho0 + rho1) / 2
-        Re1 = (u1 * rr1 * rho1) / visc1
+        rho, u, r = safe_mean(rho), safe_mean(u), safe_mean(rr)
+        Re = rho * u * r / safe_mean(visc)
+        gap = back_cl / r
+        cm = _daily_nece_torque_coeff(Re, gap)
 
-        cl_ratio = back_cl1 / hgt1
-        f_df_lo = 3.700 * cl_ratio**0.1 / (Re1**0.5)
-        f_df_hi = 0.102 * cl_ratio**0.1 / (Re1**0.2)
+        # Half of cm, for the back face only
+        power = 0.5 * cm * (0.5 * rho * u**3 * r**2)
 
-        f_df = safe_if_else(Re1 <= 3e5, f_df_lo, f_df_hi)
-
-        return dht_disk1 - 0.25 * (f_df * rho_mean * rr1**2 * u1**3) / cum_mf0
+        return dht_disk - power / mf
