@@ -50,7 +50,7 @@ from adet.components.blade_row import StanitzVanelessDiffuser
 from adet.components.connections import Inlet, Shaft
 from adet.components.network import ComponentNetwork
 from adet.deviation import QiuSlip, ZeroDeviation
-from adet.equations.base_equation import EquationConfig, LossApplier
+from adet.equations.base_equation import EquationBase, EquationConfig, LossApplier
 from adet.equations.control_volumes import (
     ChokingArea,
     LeadingEdgeThroat,
@@ -61,6 +61,7 @@ from adet.equations.definitions import (
     EffectiveBladeNumber,
     IsentropicProperties,
 )
+from adet.equations.fundamental import EulerEquation
 from adet.equations.geometrical import HydraulicQuantities, MinimalCamberLine
 from adet.equations.nondimensional import TotalTotalPressureRatio
 from adet.fluid.settings import FluidSettings
@@ -130,7 +131,7 @@ NUM_SPAN = 1
 INCLUDE_DIFFUSER = True  # Vaneless diffuser with pinch (R2 -> R_pinch -> R3)
 N_DIFF_STEPS = 20  # Vaneless diffuser marching steps
 
-INC_COEFF = 0.5  # Galvas incidence coefficient, 0.5 to 0.7 (Oh et al. 1997)
+INC_COEFF = 0.5  # Galvas incidence coefficient, 0.5 to 0.7
 K_DIFF = 0.01  # Diffuser friction constant, Dubitsky and Japikse (2008) Eq. (6)
 BL_LOADING_COEFF = 0.75  # Coppage diffusion factor constant, blade loading loss
 # Diffusion factor constant of the recirculation loss, separate from the blade
@@ -179,8 +180,7 @@ WAKE_FRAC_GUESS = 0.5  # Fixed wake fraction in step 1 (isentropic impeller)
 # design data of the impeller O stage only)
 RPM_START = 14000  # Speed of the starting point [rpm]
 # Mass flow of the starting point / choke mass flow estimate at RPM_START
-# (choke_massflow_estimate)
-START_FRAC = 0.9
+START_FRAC = 0.8
 
 # Speedlines: SPDL_PTS points evenly spaced from the choke mass flow down to
 # SPDL_MIN_FRAC x choke, kept down to the surge estimate (zero slope of PR_ts)
@@ -212,12 +212,29 @@ fluid_settings = FluidSettings(
 # ==================================================================
 
 
-class LossPicker(LossApplier):
+class EulerWithParasitic(EquationBase):
     """
-    Loss split: internal losses generate entropy in the impeller channel,
-    parasitic (external) losses only add to the shaft work
+    Impeller energy balance with the parasitic losses as heat of the
+    through-flow: h_t1 - h_t0 = U1 Vt1 - U0 Vt0 + Dh_disk + Dh_recirculation
+    (replaces EulerEquation of the impeller in switch_to_losses)
     """
 
+    def residual(
+        self,
+        vt0: n0.kin.V_tan.Hint,
+        vt1: n1.kin.V_tan.Hint,
+        ht0: n0.tot.Enthalpy.Hint,
+        ht1: n1.tot.Enthalpy.Hint,
+        u0: n0.kin.BladeSpeed.Hint,
+        u1: n1.kin.BladeSpeed.Hint,
+        dht_recirc1: n1.loss.Dht_recirculation.Hint,
+        dht_disk1: n1.loss.Dht_disk.Hint,
+    ):
+        dht_ext = dht_disk1 + dht_recirc1  # Leakage switched off in this script
+        return (ht1 - ht0) - (u1 * vt1 - u0 * vt0) - dht_ext
+
+
+class LossPicker(LossApplier):
     config = EquationConfig(
         input_pair=cp.PSmass_INPUTS,
         out_properties=(thrm.Enthalpy,),
@@ -226,7 +243,6 @@ class LossPicker(LossApplier):
     def residual(
         self,
         s0: n0.stc.Entropy.Hint,
-        s1: n1.stc.Entropy.Hint,
         ht0: n0.tot.Enthalpy.Hint,
         ht1: n1.tot.Enthalpy.Hint,
         dht_skin1: n1.loss.Dht_skin.Hint,
@@ -238,7 +254,6 @@ class LossPicker(LossApplier):
         dht_recirc1: n1.loss.Dht_recirculation.Hint,
         dht_disk1: n1.loss.Dht_disk.Hint,
         dht_choking1: n1.loss.Dht_choking.Hint,
-        T_is1: n1.oth.Tis_tot.Hint,
         eta_tt1: n1.ndim.EtaTT.Hint,
         pt1: n1.tot.Pressure.Hint,
     ):
@@ -257,13 +272,11 @@ class LossPicker(LossApplier):
 
         tot_hmass_is1 = self.eos(pt1, s0)
 
-        delta_s = dht_int / T_is1
+        work_in = ht1 - ht0  # Euler work + parasitic losses
+        euler = work_in - dht_ext
 
-        work = ht1 - ht0
-
-        # Residuals
-        r1 = s1 - (s0 + delta_s)
-        r2 = (work + dht_ext) * eta_tt1 - (tot_hmass_is1 - ht0)
+        r1 = (tot_hmass_is1 - ht0) - (euler - dht_int)
+        r2 = work_in * eta_tt1 - (tot_hmass_is1 - ht0)
 
         return r1, r2
 
@@ -560,6 +573,9 @@ def switch_to_losses(ntw: ComponentNetwork, impeller: BladeRow):
         impeller.remove_equation(eq.__class__, pos)
     for eq, pos in fresh_equations(EQS_WITH_LOSSES).items():
         impeller.add_equation(eq, pos)
+    # Parasitic losses into the through-flow enthalpy (EulerWithParasitic)
+    impeller.remove_equation(EulerEquation, (0, 1))
+    impeller.add_equation(EulerWithParasitic(), (0, 1))
 
     # Remove fixed wake fraction -> Dynamic
     ntw.system.data.boun_cond.pop(n1.oth.WakeFrac)
@@ -770,18 +786,18 @@ PARASITIC_LOSSES = (
 
 def efficiency_tt(sol: dict, node: NodeVariables) -> float:
     """
-    Total-to-total efficiency from the impeller inlet to `node`, including
-    the parasitic losses in the shaft work, computed directly with the EoS
+    Total-to-total efficiency from the impeller inlet to `node`, computed
+    directly with the EoS. Total work input = h_t1 - h_t0 (Euler work plus the
+    parasitic losses, which heat the through-flow in this script)
     """
-    work = np.mean(sol[n1.tot.Enthalpy]) - np.mean(sol[n0.tot.Enthalpy])
-    dht_ext = sum(np.mean(sol[spec]) for spec in PARASITIC_LOSSES)
+    work_in = np.mean(sol[n1.tot.Enthalpy]) - np.mean(sol[n0.tot.Enthalpy])
     real_state.update(
         cp.PSmass_INPUTS,
         float(np.mean(sol[node.tot.Pressure])),
         float(np.mean(sol[n0.stc.Entropy])),
     )
     dh_is = real_state.hmass() - np.mean(sol[n0.tot.Enthalpy])
-    return float(dh_is / (work + dht_ext))
+    return float(dh_is / work_in)
 
 
 def mean_of(sol: dict, spec) -> float:
@@ -820,14 +836,15 @@ def stationary_loss(sol: dict, n_in: NodeVariables, n_out: NodeVariables) -> flo
 def loss_breakdown(sol: dict) -> dict[str, float]:
     """
     Efficiency deficit of every loss, span averaged, with a common denominator:
-    Delta eta_i = Delta h_i / (w + sum of the parasitic losses), w = h_t1 - h_t0,
+    Delta eta_i = Delta h_i / (h_t1 - h_t0), the total work input (Euler work
+    plus the parasitic losses, which heat the through-flow in this script),
     for the impeller losses (LOSS_SPECS) and the stationary parts
     (stationary_loss). 'Remainder' closes the sum to 1 - eta_tt of the stage
-    (internal losses are applied as entropy at T_is, so their effect on the
-    outlet total pressure is not exactly Delta h_i)
+    (the impeller internal losses reduce the isentropic rise to the impeller
+    outlet pressure one-for-one; the remainder comes from the diverging
+    isobars between the impeller and the stage outlet pressure)
     """
-    work = mean_of(sol, n1.tot.Enthalpy) - mean_of(sol, n0.tot.Enthalpy)
-    shaft = work + sum(mean_of(sol, spec) for spec in PARASITIC_LOSSES)
+    shaft = mean_of(sol, n1.tot.Enthalpy) - mean_of(sol, n0.tot.Enthalpy)
     deficits = {name: mean_of(sol, spec) / shaft for name, spec in LOSS_SPECS.items()}
     for name, n_in, n_out in stationary_parts():
         deficits[name.capitalize()] = stationary_loss(sol, n_in, n_out) / shaft
@@ -919,6 +936,7 @@ def report(
         ['PR_tt impeller [-]', avg(n1.ndim.PRatioTT)],
         ['Dh_t (h_t1 - h_t0) [J/kg]', work],
         ['Euler U2 Vt2 - U1 Vt1 [J/kg]', euler],
+        ['Dh_t - Euler (parasitic heat) [J/kg]', work - euler],
         ['U2 [m/s]', avg(n1.kin.BladeSpeed)],
         ['alpha2 [deg]', np.degrees(avg(n1.kin.FlowAngleAbs))],
         ['M2 abs [-]', avg(n1.kin.Mach)],
