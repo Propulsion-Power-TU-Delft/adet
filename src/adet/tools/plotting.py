@@ -42,6 +42,31 @@ def setup_mpl(fontdict: dict[str, Any] = {}):
     mpl.rcParams.update(custom_params)
 
 
+# Text width of the JGPPS paper [in], for figures at their printed size
+PAPER_TEXT_WIDTH = 523.53 / 72.27
+
+
+def setup_paper_mpl():
+    """Paper figures in the fonts of the paper: TeX Gyre Termes (Times) for
+    the text, STIX (Times-like) for the math, 10 pt"""
+    tex_gyre = Path('/usr/share/texmf/fonts/opentype/public/tex-gyre')
+    for font in tex_gyre.glob('texgyretermes-*.otf'):
+        fm.fontManager.addfont(str(font))
+    setup_mpl(
+        {
+            'font.family': 'serif',
+            'font.serif': ['TeX Gyre Termes', 'Times New Roman', 'DejaVu Serif'],
+            'mathtext.fontset': 'stix',
+            'font.size': 10,
+            'axes.labelsize': 10,
+            'axes.titlesize': 10,
+            'xtick.labelsize': 9,
+            'ytick.labelsize': 9,
+            'legend.fontsize': 9,
+        }
+    )
+
+
 def plot_velocity_triangles(Vt, Vm, U, rr, ax: Axes):
     plot_settings = {'angles': 'xy', 'scale_units': 'xy', 'scale': 1}
 
