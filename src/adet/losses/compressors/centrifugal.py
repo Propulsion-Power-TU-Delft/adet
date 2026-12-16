@@ -169,7 +169,8 @@ class IncidenceGalvas(LossModel):
     centrifugal compressors, NASA TN D-7487, Eqs. (B40)-(B44).
 
     Evaluated at the rms radius of the inlet, with the spanwise mean flow and the
-    metal angle at that radius (input MetalAngleRms). The blades block the
+    metal angle and thickness at that radius (inputs MetalAngleRms and
+    BldThickRms). The blades block the
     passage, the meridional velocity rises by
     1 / b1 and the tangential velocity is unchanged, so the flow turns by
 
@@ -185,6 +186,11 @@ class IncidenceGalvas(LossModel):
       forward rotation, same as the metal angle).
     - The blockage uses the tangential thickness t / cos(beta_metal), as in
       BladeBlockage, with t the thickness normal to the blade.
+    - (B43), also in the Fortran listing, subtracts the inlet flow angle,
+      WL = W1MF * SIN(ABS(BOPT - B1MF)), so the loss is W sin(eps) whatever the
+      blade angle. Taken as a misprint of the blade angle B1MFB (used two lines
+      above for the choking velocity). W is the unblocked inlet velocity, as in
+      the listing.
     - The report loss is dht = W_L^2 / 2 (B44); inc_coeff0 is the f_inc
       multiplier (1.0 reproduces the report).
     - beta_opt is local to this model, it does not use the BetaOpt variable of
@@ -201,7 +207,7 @@ class IncidenceGalvas(LossModel):
         r_hub0: n0.geo.Rhub.Hint,
         r_tip0: n0.geo.Rtip.Hint,
         metal_ang_rms0: n0.geo.MetalAngleRms.Hint,
-        bld_thick0: n0.geo.BldThick.Hint,
+        bld_thick_rms0: n0.geo.BldThickRms.Hint,
         n_blades0: n0.geo.NumBlades.Hint,
         inc_coeff0: n0.oth.IncCoeff.Hint,
         dht_inc1: n1.loss.Dht_incidence.Hint,
@@ -215,7 +221,7 @@ class IncidenceGalvas(LossModel):
         beta_rms = np.atan2(wt_rms, wm_rms)
 
         # Open fraction of the pitch at the leading edge (B41)
-        b1 = 1 - n_blades0 * safe_mean(bld_thick0) / (
+        b1 = 1 - n_blades0 * bld_thick_rms0 / (
             2 * np.pi * r_rms * np.cos(metal_ang_rms0)
         )
 

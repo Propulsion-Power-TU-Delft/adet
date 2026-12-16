@@ -38,5 +38,5 @@ with $C_{te}=2.5$ for $i>i_{opt}$ and $C_{te}=2.0$ otherwise.
 Incidence loss from the lost tangential relative velocity.
 
 $$
-\Delta h_{inc} = \frac{k_{inc}}{2}\left(W_0\sin|\beta_{opt,0}-\beta_0|\right)^2
+\Delta h_{inc} = \frac{k_{inc}}{2}\left(W_0\sin|\beta_{opt,0}-\beta_{metal}|\right)^2
 $$

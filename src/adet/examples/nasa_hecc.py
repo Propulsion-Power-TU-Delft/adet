@@ -222,6 +222,10 @@ METAL_ANGLE_RMS = np.interp(
 METAL_ANGLE_OUT = np.radians(-30)
 T_TE = (0.000889 + 0.003175) / 2  # Mean trailing edge thickness
 BLD_THICK_IN = np.array([0.003048, 0.000762])  # Inlet thickness, hub and tip
+# Thickness at the rms radius, linear from hub to tip
+BLD_THICK_RMS = np.interp(
+    np.sqrt((R_HUB**2 + R_TIP**2) / 2), [R_HUB, R_TIP], BLD_THICK_IN
+)
 WAKE_FRAC = 0.3  # Wake fraction of the mixing loss, constant
 
 # Slip coefficient
@@ -347,6 +351,7 @@ impeller = BladeRow(
         n0.geo.MetalAngleTip: METAL_ANGLE[-1],
         n0.geo.MetalAngleRms: METAL_ANGLE_RMS,
         n0.geo.BldThick: BLD_THICK_IN.mean(),
+        n0.geo.BldThickRms: BLD_THICK_RMS,
         n0.geo.ThroatArea: THROAT_AREA,
         # *** Node 1 ***
         n1.geo.MeridionalAngle: Quantity(90, 'deg'),

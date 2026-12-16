@@ -314,6 +314,7 @@ impeller = BladeRow(
         n0.geo.MetalAngleTip: METAL_ANGLE[-1],
         n0.geo.MetalAngleRms: METAL_ANGLE_RMS,
         n0.geo.BldThick: np.average(thick_distr),
+        n0.geo.BldThickRms: BLADE_THICKNESS[0],  # Uniform over the span
         # *** Node 1 ***
         # > Geometry
         n1.geo.MeridionalAngle: Quantity(90, 'deg'),

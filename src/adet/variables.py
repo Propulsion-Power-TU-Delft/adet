@@ -101,6 +101,7 @@ class GeometricVariables(VariableEnum):
     AxialLength = VarSpec('axial_len', 'm', 0.1)
     Stagger = VarSpec('stag_angle', 'rad', 0.1)
     BldThick = VarSpec('bld_thick', 'm', 0.005)
+    BldThickRms = VarSpec('bld_thick_rms', 'm', 0.005, scalar=True)
     Solidity = VarSpec('solidity', '', 1.0)
     NumBlades = VarSpec('n_blades', '', 50.0, scalar=True)
     NumBladesOpt = VarSpec('n_blades_opt', '', 50.0, scalar=True)
