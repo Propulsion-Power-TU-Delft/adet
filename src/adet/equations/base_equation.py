@@ -104,6 +104,9 @@ class EquationBase(ABC):
     """
 
     config: ClassVar[EquationConfig] = EquationConfig()
+    single_node: ClassVar[bool] = False
+    """The equation, written between two nodes, may also be placed on a single
+    node, e.g. ``(0,)``: all its local nodes then map to that node."""
 
     def __init__(self, custom_scaling_factor: list[float] | None = None):
         """
@@ -165,6 +168,22 @@ class EquationBase(ABC):
     def arg_nodes(self) -> list[int]:
         vars_specs = self._get_args_specs()
         return sorted({s.node for s in vars_specs})
+
+    def node_map(self, position: Sequence[int]) -> dict[int, int]:
+        """Absolute node of each local node, for the equation placed at
+        ``position``"""
+        nodes = self.arg_nodes
+        if self.single_node and len(position) == 1:
+            return dict.fromkeys(nodes, position[0])
+
+        if len(nodes) != len(position):
+            raise ValueError(
+                f'Detected indices in the definition of '
+                f'`{self.__class__.__name__}` {nodes} '
+                f'is not equal to the length of the prescribed '
+                f'nodal position {tuple(position)}'
+            )
+        return dict(zip(nodes, position, strict=True))
 
     def _get_args_specs(self) -> list[VarSpec]:
         residual_specs = getfullargspec(self.residual)

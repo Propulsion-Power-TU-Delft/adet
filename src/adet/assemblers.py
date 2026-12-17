@@ -111,14 +111,8 @@ class EquationRegistry:
         """Add an equation to the system in the specified position"""
         abs_position = ensure_tuple(abs_position)
 
-        # Check that the provided position has the same length as equation arguments
-        if len(equation.arg_nodes) != len(abs_position):
-            raise ValueError(
-                f'Detected indices in the definition of '
-                f'`{equation.__class__.__name__}` {equation.arg_nodes} '
-                f'is not equal to the length of the prescribed '
-                f'nodal position {abs_position}'
-            )
+        # Check that the provided position matches the equation nodes
+        equation.node_map(abs_position)
 
         # Check that an equation of the same type does not exist at the same location
         if self.contains(equation.__class__, abs_position):
@@ -190,13 +184,7 @@ class EquationRegistry:
         logger.debug('Reading all the equation arguments...')
 
         for eq, eq_position in self.data.equations.items():
-            arg_maps[eq] = dict(
-                zip(
-                    eq.arg_nodes,
-                    eq_position,
-                    strict=True,
-                ),
-            )
+            arg_maps[eq] = eq.node_map(eq_position)
 
         return arg_maps
 

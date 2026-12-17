@@ -96,6 +96,8 @@ class GeometricVariables(VariableEnum):
     CumArea = VarSpec('cum_area', 'm**2', 0.3, scalar=True)
     EffArea = VarSpec('area_eff', 'm**2', 0.1)
     MerChord = VarSpec('mer_chord', 'm', 0.1)
+    # Meridional length of the flow path through a component (e.g. residence time)
+    MerPathLength = VarSpec('mer_path_len', 'm', 0.1)
     AxialLength = VarSpec('axial_len', 'm', 0.1)
     Stagger = VarSpec('stag_angle', 'rad', 0.1)
     BldThick = VarSpec('bld_thick', 'm', 0.005)

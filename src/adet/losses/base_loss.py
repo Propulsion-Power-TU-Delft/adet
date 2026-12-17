@@ -57,8 +57,7 @@ def collect_loss_mechanisms(system: 'SystemAssembler', node: int) -> list[VarSpe
         if ds_spec is None:
             continue
 
-        local_to_abs = dict(zip(equation.arg_nodes, position, strict=True))
-        if local_to_abs[ds_spec.node] == node:
+        if equation.node_map(position)[ds_spec.node] == node:
             specs.append(ds_spec.Glob)
 
     return specs

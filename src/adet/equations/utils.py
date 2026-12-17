@@ -232,9 +232,7 @@ def residual_debugger(
     """
     module = sys.modules[equation.__module__]
 
-    node_map = dict(
-        zip(equation.arg_nodes, glob_nodes),
-    )
+    node_map = equation.node_map(glob_nodes)
 
     out = {'self': equation, **vars(module)}
     for name, spec in zip(equation.arg_names, equation.arg_specs):
