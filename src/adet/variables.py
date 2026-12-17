@@ -105,6 +105,7 @@ class GeometricVariables(VariableEnum):
     ChokeArea = VarSpec('A_choke', 'm**2', 0.1)  # TODO: scalar?
     ThroatArea = VarSpec('A_throat', 'm**2', 0.1)
     ThroatRadius = VarSpec('rr_throat', 'm', 0.01)
+    ThroatWidth = VarSpec('w_throat', 'm', 0.001, scalar=True)
     EffSolidity = VarSpec('eff_solidity', '', 1.0)
     FlareAngle = VarSpec('fl_angle', 'rad', 0.1, bounds=(-1.5, 1.5), scalar=True)
     MetalAngle = VarSpec('beta_geom', 'rad', -0.3, (-1.5, 1.5))
