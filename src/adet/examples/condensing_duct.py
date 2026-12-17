@@ -74,7 +74,7 @@ setup_logger(logger, banned_keywords=['Solving the system with'])
 
 ROOT = Path(__file__).parents[3]
 DATA_FILE = ROOT / 'data' / 'validation' / 'young1995_fig5_fig6.csv'
-OUTPUT_DIR = ROOT / 'outputs' / 'young_condensing_duct'
+OUTPUT_DIR = ROOT / 'outputs' / 'condensing_duct'
 
 # 'HEOS' (CoolProp) or 'REFPROP' (located automatically, see
 # adet.tools.coolprop_utils.configure_refprop)
