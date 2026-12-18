@@ -1,3 +1,5 @@
+import math
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -545,3 +547,122 @@ class HydraulicQuantities(EquationBase):
         r2 = hyd_diam1 - hyd_D
 
         return r1, r2
+
+
+# NOTE:
+# Pivoting (variable-geometry) vanes, view along the machine axis
+#
+#            LE (phi = 0)                 vane: rigid straight chord LE -> TE,
+#             \                           rotated by the vane setting dgamma
+#              o  <- pivot                about the pivot, positive closing
+#               \                         (metal angles towards tangential)
+#                TE (phi = wrap)
+#
+# Polar angle phi positive along positive tangential velocity; metal angles
+# from the meridional direction (radially inward in a radial nozzle),
+# positive towards +phi.
+
+
+class PivotingVane:
+    """
+    Rigid vane pivoting about a point of its chord, e.g. a variable-geometry
+    radial nozzle vane, in the plane normal to the machine axis.
+
+    The chord is the straight line from the leading edge (radius ``r_le``,
+    polar angle 0) to the trailing edge (radius ``r_te``, at the wrap angle
+    that makes their distance ``chord``); the pivot sits on it at
+    ``pivot_fraction`` of the chord from the leading edge. ``alpha_le`` and
+    ``alpha_te`` are the edges' metal angles at the design setting.
+
+    Rotating the vane by ``dgamma`` (positive closing) is a clockwise
+    rotation of the vane about the pivot: an edge moves from polar angle
+    ``phi0`` to ``phi`` and its metal angle becomes
+
+        alpha = alpha0 + dgamma + (phi - phi0),
+
+    as the edge's tangent turns by ``dgamma`` relative to the fixed frame
+    and the local meridional direction turns with the edge's polar angle.
+    The methods use ``np.*`` functions, so they also take CasADi symbols.
+    """
+
+    def __init__(
+        self,
+        r_le: float,
+        r_te: float,
+        chord: float,
+        alpha_le: float,
+        alpha_te: float,
+        pivot_fraction: float = 0.5,
+    ):
+        cos_wrap = (r_le**2 + r_te**2 - chord**2) / (2 * r_le * r_te)
+        if not -1.0 <= cos_wrap <= 1.0:
+            raise ValueError(
+                f'No vane of chord {chord} between radii {r_le} and {r_te}'
+            )
+        self.wrap = math.acos(cos_wrap)
+        self.le0 = (r_le, 0.0)  # (x, y), x along the leading edge's radius
+        self.te0 = (r_te * math.cos(self.wrap), r_te * math.sin(self.wrap))
+        self.pivot = (
+            self.le0[0] + pivot_fraction * (self.te0[0] - self.le0[0]),
+            self.le0[1] + pivot_fraction * (self.te0[1] - self.le0[1]),
+        )
+        self.alpha0 = {'le': alpha_le, 'te': alpha_te}
+        self.phi0 = {'le': 0.0, 'te': self.wrap}
+
+    def _rotate(self, point, dgamma):
+        """``point`` rotated clockwise by ``dgamma`` about the pivot."""
+        px, py = self.pivot
+        dx, dy = point[0] - px, point[1] - py
+        c, s = np.cos(dgamma), np.sin(dgamma)
+        return px + dx * c + dy * s, py - dx * s + dy * c
+
+    def edge(self, which: str, dgamma):
+        """Radius and metal angle of edge ``which`` ('le' or 'te') at the
+        vane setting ``dgamma`` [rad]."""
+        x, y = self._rotate(self.le0 if which == 'le' else self.te0, dgamma)
+        radius = np.sqrt(x**2 + y**2)
+        phi = np.arctan2(y, x)
+        alpha = self.alpha0[which] + dgamma + (phi - self.phi0[which])
+        return radius, alpha
+
+
+class PivotingVaneGeometry(EquationBase):
+    """
+    Mean radius and metal angle of the leading (node 0) and trailing
+    (node 1) edges of a ``PivotingVane`` at the vane setting
+    ``VaneSetting`` (node 0, positive closing). Replaces the boundary
+    conditions on those four variables.
+    """
+
+    config = EquationConfig(manual_units=('m', 'rad', 'm', 'rad'))
+
+    def __init__(self, vane: PivotingVane, scaling_factor=None):
+        self.vane = vane
+        super().__init__(scaling_factor)
+
+    def residual(
+        self,
+        dgamma: n0.geo.VaneSetting.Hint,
+        r0: n0.geo.Rmid.Hint,
+        alpha0: n0.geo.MetalAngle.Hint,
+        r1: n1.geo.Rmid.Hint,
+        alpha1: n1.geo.MetalAngle.Hint,
+    ):
+        r_le, alpha_le = self.vane.edge('le', dgamma)
+        r_te, alpha_te = self.vane.edge('te', dgamma)
+        return r0 - r_le, alpha0 - alpha_le, r1 - r_te, alpha1 - alpha_te
+
+
+class GaugedThroatArea(EquationBase):
+    """
+    Throat area of a blade row (node 0) from its exit area and metal angle
+    (node 1), blade thickness neglected: A_th = A_1 cos(beta_1).
+    """
+
+    def residual(
+        self,
+        A_th: n0.geo.ThroatArea.Hint,
+        area1: n1.geo.Area.Hint,
+        met_angle1: n1.geo.MetalAngle.Hint,
+    ):
+        return A_th - area1 * np.cos(met_angle1)

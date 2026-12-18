@@ -764,7 +764,14 @@ class SystemAssembler(ABC):
     def make_residual_function(self):
         self._check_built()
 
-    def sol_to_dict(self, solution: NDArray) -> dict[VarSpec, NDArray]:
+    def sol_to_dict(
+        self, solution: NDArray, knowns: list[NDArray] | None = None
+    ) -> dict[VarSpec, NDArray]:
+        """Solution (and boundary conditions, with the thermodynamic
+        properties derived from both) per spec. ``knowns`` is the scaled
+        boundary-condition vector the solution was obtained with (as from
+        ``get_boundary_conds``, possibly modified); by default the boundary
+        conditions of the system as built."""
         sol_dict = {}
         curr_idx = 0
         scales = self.free_args_scaling
@@ -775,7 +782,15 @@ class SystemAssembler(ABC):
             sol_dict[spec] = solution[curr_idx : curr_idx + arg_length] * scl
             curr_idx += arg_length
 
-        bc_dict = self._constraint_manager.get_plain_bc_dict()
+        if knowns is None:
+            bc_dict = self._constraint_manager.get_plain_bc_dict()
+        else:
+            bc_dict = {
+                spec: np.asarray(value).flatten() * scl
+                for spec, value, scl in zip(
+                    self.data.boun_cond, knowns, self.constraints_scaling
+                )
+            }
         thrm_dict = self._compute_secondary_thermo({**sol_dict, **bc_dict})
 
         all_data = {**sol_dict, **thrm_dict, **bc_dict}

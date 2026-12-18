@@ -14,6 +14,7 @@ from adet.equations.utils import (
     get_midspan_idx,
     safe_abs,
     safe_if_else,
+    safe_min,
 )
 from adet.variables import NodeVariables, ThermoVariables
 
@@ -181,6 +182,50 @@ class AungierDeviationModel(DeviationModel):
         residual = beta - (met_angle - deviation_sub)  # Deviation angle
 
         return residual
+
+
+class AndersonSupersonicDeviation(DeviationModel):
+    """
+    Exit flow angle of a blade row (inlet node 0, exit node 1) with the
+    supersonic deviation of Anderson et al. (2025, J. Turbomach. 147(4)
+    041002, Eqs. 18, 20 and 21), switching at the critical Mach number of
+    the throat instead of at M = 1. With angles from the meridional
+    direction:
+
+        beta_g = arccos(A_th / A_1)                              (18)
+        beta = beta_g,                              M_1 <  Ma*
+        cos(beta) = m* / (rho_1 w_1 A_1),           M_1 >= Ma*   (20)
+
+    so that a choked row passes the critical mass flow m* of its throat and
+    the flow keeps expanding past it. m* and Ma* are the node-0
+    ``ThrMassFlow`` and ``MachThroat`` of the critical state
+    (``adet.losses.throat.AndersonCriticalThroat``). Relative Mach number
+    and flow angle at the exit (absolute in a stator); the sign of the angle
+    is that of the exit metal angle.
+
+    Difference from Anderson: no subsonic deviation (Eqs. 16, 17, 19), the
+    flow leaves at the gauging angle below Ma*. The two branches meet at
+    M_1 = Ma* only if the exit mass flux then equals the critical one, i.e.
+    if the losses up to the exit and up to the throat are the same.
+    """
+
+    def residual(
+        self,
+        A_th: n0.geo.ThroatArea.Hint,
+        mf_crit: n0.oth.ThrMassFlow.Hint,
+        mach_crit: n0.kin.MachThroat.Hint,
+        met_angle: n1.geo.MetalAngle.Hint,
+        area1: n1.geo.Area.Hint,
+        rho1: n1.stc.Density.Hint,
+        w1: n1.kin.W_mag.Hint,
+        mach1: n1.kin.RelMach.Hint,
+        beta1: n1.kin.FlowAngleRel.Hint,
+    ):
+        sign = met_angle / safe_abs(met_angle)
+        beta_gauge = sign * np.arccos(A_th / area1)
+        cos_sup = mf_crit / (rho1 * w1 * area1)
+        beta_sup = sign * np.arccos(safe_min(cos_sup, 1.0))  # ty: ignore
+        return beta1 - safe_if_else(mach1 < mach_crit, beta_gauge, beta_sup)
 
 
 class ShockLoss(DeviationModel):

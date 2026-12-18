@@ -147,7 +147,9 @@ def thermo_deriv(eos: EmbeddedEos, arg0, arg1, wrt: Literal[0, 1]):
         # For casadi symbolics
         # This is very cryptic and mysterious
         eos_func = cast(cs.Function, eos.callable)
-        eos_value = (eos(arg0, arg1),)
+        eos_value = eos(arg0, arg1)
+        if eos_func.n_out() == 1:
+            eos_value = (eos_value,)
         jacobian = eos_func.jacobian()(arg0, arg1, *eos_value)
         return [cs.diag(jacobian[wrt + 2 * i]) for i in range(eos_func.n_out())]
 

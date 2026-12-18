@@ -98,6 +98,7 @@ class GeometricVariables(VariableEnum):
     MerChord = VarSpec('mer_chord', 'm', 0.1)
     AxialLength = VarSpec('axial_len', 'm', 0.1)
     Stagger = VarSpec('stag_angle', 'rad', 0.1)
+    VaneSetting = VarSpec('vane_setting', 'rad', 0.0, scalar=True)
     BldThick = VarSpec('bld_thick', 'm', 0.005)
     Solidity = VarSpec('solidity', '', 1.0)
     NumBlades = VarSpec('n_blades', '', 50.0, scalar=True)
